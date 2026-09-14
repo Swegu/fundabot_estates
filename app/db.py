@@ -8,7 +8,7 @@ SEARCH_COLUMNS = {
     "min_rooms": "INTEGER NOT NULL DEFAULT 0", "max_rooms": "INTEGER NOT NULL DEFAULT 0",
     "min_bedrooms": "INTEGER NOT NULL DEFAULT 0", "max_bedrooms": "INTEGER NOT NULL DEFAULT 0",
     "min_year": "INTEGER NOT NULL DEFAULT 0", "max_year": "INTEGER NOT NULL DEFAULT 0",
-    "radius_km": "INTEGER NOT NULL DEFAULT 0", "cities": "TEXT NOT NULL DEFAULT ''",
+    "radius_km": "INTEGER NOT NULL DEFAULT 0", "cities": "TEXT NOT NULL DEFAULT '',",
     "object_types": "TEXT NOT NULL DEFAULT ''", "energy_labels": "TEXT NOT NULL DEFAULT ''",
     "active": "INTEGER NOT NULL DEFAULT 1", "updated_at": "TEXT NOT NULL DEFAULT ''",
 }
@@ -18,6 +18,9 @@ def init(db_path: str) -> None:
     with _connect(db_path) as con:
         con.execute("""CREATE TABLE IF NOT EXISTS seen_listings (
             url TEXT PRIMARY KEY, address TEXT, city TEXT, price INTEGER, sqm INTEGER, first_seen TEXT)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS search_seen (
+            chat_id TEXT NOT NULL, url TEXT NOT NULL, seen_at TEXT NOT NULL,
+            PRIMARY KEY (chat_id, url))""")
         con.execute("""CREATE TABLE IF NOT EXISTS searches (
             chat_id TEXT PRIMARY KEY, min_price INTEGER NOT NULL DEFAULT 0,
             max_price INTEGER NOT NULL DEFAULT 0, min_sqm INTEGER NOT NULL DEFAULT 0,
@@ -43,8 +46,19 @@ def mark_seen(db_path: str, listing: dict) -> None:
     with _connect(db_path) as con:
         con.execute("""INSERT OR IGNORE INTO seen_listings
             (url, address, city, price, sqm, first_seen) VALUES (?, ?, ?, ?, ?, ?)""",
-            (listing["url"], listing["address"], listing["city"], listing["price"],
-             listing["sqm"], datetime.now(timezone.utc).isoformat()))
+            (listing["url"], listing["address"], listing["city"], listing["price"], listing["sqm"],
+             datetime.now(timezone.utc).isoformat()))
+
+
+def is_new_for_search(db_path: str, chat_id: str, url: str) -> bool:
+    with _connect(db_path) as con:
+        return con.execute("SELECT 1 FROM search_seen WHERE chat_id=? AND url=?", (str(chat_id), url)).fetchone() is None
+
+
+def mark_search_seen(db_path: str, chat_id: str, url: str) -> None:
+    with _connect(db_path) as con:
+        con.execute("INSERT OR IGNORE INTO search_seen (chat_id,url,seen_at) VALUES (?,?,?)",
+                    (str(chat_id), url, datetime.now(timezone.utc).isoformat()))
 
 
 def get_search(db_path: str, chat_id: str):
@@ -58,12 +72,12 @@ def get_search(db_path: str, chat_id: str):
 
 def save_search(db_path: str, chat_id: str, search: dict) -> None:
     now = datetime.now(timezone.utc).isoformat()
-    values = (str(chat_id), search.get("min_price", 0), search.get("max_price", 0),
-              search.get("min_sqm", 0), search.get("max_sqm", 0), search.get("min_rooms", 0),
-              search.get("max_rooms", 0), search.get("min_bedrooms", 0), search.get("max_bedrooms", 0),
-              search.get("min_year", 0), search.get("max_year", 0), search.get("radius_km", 0),
-              ",".join(_clean(search.get("cities", []))), ",".join(_clean(search.get("object_types", []))),
-              ",".join(_clean(search.get("energy_labels", []))), int(bool(search.get("active", True))), now)
+    values = (str(chat_id), search.get("min_price", 0), search.get("max_price", 0), search.get("min_sqm", 0),
+              search.get("max_sqm", 0), search.get("min_rooms", 0), search.get("max_rooms", 0),
+              search.get("min_bedrooms", 0), search.get("max_bedrooms", 0), search.get("min_year", 0),
+              search.get("max_year", 0), search.get("radius_km", 0), ",".join(_clean(search.get("cities", []))),
+              ",".join(_clean(search.get("object_types", []))), ",".join(_clean(search.get("energy_labels", []))),
+              int(bool(search.get("active", True))), now)
     with _connect(db_path) as con:
         con.execute("""INSERT INTO searches
             (chat_id,min_price,max_price,min_sqm,max_sqm,min_rooms,max_rooms,min_bedrooms,max_bedrooms,
