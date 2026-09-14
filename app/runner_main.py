@@ -95,9 +95,11 @@ def main():
     cfg = Config()
     db.init(cfg.DB_PATH)
     app = build_application(cfg)
+    register_test_handler(app)
+    logger.info("Telegram /test command enabled")
+
     if cfg.TEST_MODE:
-        register_test_handler(app)
-        logger.info("Telegram test mode enabled: Funda polling disabled; /test is available")
+        logger.info("Telegram test mode enabled: live Funda polling is disabled; /test is available")
         for search in db.get_active_searches(cfg.DB_PATH):
             if search.get("language") in ("nl", "en"):
                 status_notifier.send(cfg, search["chat_id"], search["language"], "test_mode")
