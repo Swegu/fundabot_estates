@@ -2,11 +2,11 @@ import logging
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 from app import db, funda, notifier, runtime_status, status_notifier
 from app.bot_v3 import build_application
 from app.config import Config
-from app.test_bot import register as register_test_handler
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger("runner")
@@ -27,6 +27,10 @@ class SearchState:
         delay = min(base_seconds * (2 ** (self.failures - 1)), max_seconds)
         self.next_run = now + delay
         return delay
+
+
+def _next_run_wall(seconds: int) -> datetime:
+    return datetime.now(timezone.utc) + timedelta(seconds=seconds)
 
 
 def monitor(cfg):
@@ -63,7 +67,7 @@ def monitor(cfg):
                 recovered = state.was_failing
                 state.schedule_success(time.monotonic(), cfg.POLL_INTERVAL_SECONDS)
                 state.was_failing = False
-                runtime_status.mark_success(chat_id, state.next_run, len(listings))
+                runtime_status.mark_success(chat_id, _next_run_wall(cfg.POLL_INTERVAL_SECONDS), len(listings))
                 logger.info("Chat %s: Funda search succeeded (%d results)", chat_id, len(listings))
 
                 if recovered:
@@ -80,7 +84,7 @@ def monitor(cfg):
             except Exception as exc:
                 delay = state.schedule_failure(time.monotonic(), cfg.FUNDA_BACKOFF_BASE_SECONDS, cfg.FUNDA_BACKOFF_MAX_SECONDS)
                 state.was_failing = True
-                runtime_status.mark_failure(chat_id, state.next_run, exc, state.failures)
+                runtime_status.mark_failure(chat_id, _next_run_wall(delay), exc, state.failures)
                 logger.warning("Funda search failed for chat %s (%s). Retrying in %s seconds (failure #%s)", chat_id, exc, delay, state.failures, exc_info=True)
                 status_notifier.send(cfg, chat_id, language, "search_error", error=str(exc)[:500], delay=_format_delay(delay))
 
@@ -110,7 +114,6 @@ def main():
     db.init(cfg.DB_PATH)
     app = build_application(cfg)
     if cfg.TEST_MODE:
-        register_test_handler(app)
         logger.info("Telegram test mode enabled: Funda polling disabled; /test is available")
         for search in db.get_active_searches(cfg.DB_PATH):
             if search.get("language") in ("nl", "en"):
