@@ -3,6 +3,11 @@ services:
     build: .
     container_name: funda-koop-bot
     restart: unless-stopped
-    env_file: .env
+    environment:
+      TELEGRAM_BOT_TOKEN: "REPLACE_WITH_YOUR_BOT_TOKEN"
+      DB_PATH: "/data/funda-koop.sqlite3"
+      POLL_INTERVAL_SECONDS: "300"
+      MAX_SEARCH_PAGES: "3"
+      NOTIFY_ON_FIRST_RUN: "false"
     volumes:
       - ./data:/data
