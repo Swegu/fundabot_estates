@@ -39,12 +39,14 @@ def monitor(cfg):
 def main():
     cfg = Config()
     db.init(cfg.DB_PATH)
-    threading.Thread(target=monitor, args=(cfg,), daemon=True, name="funda-monitor").start()
-    logger.info("Starting Telegram bot")
     app = build_application(cfg)
     if cfg.TEST_MODE:
         register_test_handler(app)
-        logger.info("Telegram test mode enabled: /test is available")
+        logger.info("Telegram test mode enabled: Funda polling disabled; /test is available")
+    else:
+        threading.Thread(target=monitor, args=(cfg,), daemon=True, name="funda-monitor").start()
+        logger.info("Funda monitor started")
+    logger.info("Starting Telegram bot")
     app.run_polling()
 
 
