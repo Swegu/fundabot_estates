@@ -1,3 +1,6 @@
+import logging
+from urllib.parse import urlencode
+
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters as tg_filters
 
@@ -266,13 +269,20 @@ async def on(update, context): await set_monitoring(update, True)
 async def off(update, context): await set_monitoring(update, False)
 
 
+def build_funda_link(search: dict) -> str:
+    """Build a Funda buy-search URL matching at least the selected location."""
+    params = {}
+    cities = [city for city in search.get("cities", []) if city]
+    if cities:
+        params["selected_area"] = cities[0]
+    return "https://www.funda.nl/zoeken/koop" + ("?" + urlencode(params) if params else "")
+
+
 async def link(update, context):
     s = require_language(update)
     if not s:
         await show_language(update.message); return
-    location = "+".join(s["cities"])
-    base = "https://www.funda.nl/zoeken/koop/"
-    await update.message.reply_text(t(s, "link") + "\n" + base + (location + "/" if location else ""), disable_web_page_preview=True)
+    await update.message.reply_text(t(s, "link") + "\n" + build_funda_link(s), disable_web_page_preview=True)
 
 
 async def language_command(update, context):
