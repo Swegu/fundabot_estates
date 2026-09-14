@@ -151,6 +151,10 @@ async def link(update, context):
     await update.message.reply_text(base + (location + "/" if location else ""), disable_web_page_preview=True)
 
 
+async def status(update, context):
+    await filters(update, context)
+
+
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
     if q.data == "toggle":
@@ -169,7 +173,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def build_application(cfg):
     app = Application.builder().token(cfg.TELEGRAM_BOT_TOKEN).build()
     handlers = {
-        "start": start, "help": help_command, "filters": filters, "price": price, "sqm": sqm,
+        "start": start, "help": help_command, "filters": filters, "status": status, "price": price, "sqm": sqm,
         "rooms": rooms, "bedrooms": bedrooms, "year": year, "city": city, "type": type_command,
         "energy": energy, "radius": radius, "clear": clear, "on": on, "off": off, "link": link,
     }
