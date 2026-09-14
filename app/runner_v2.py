@@ -1,6 +1,7 @@
 import logging
 import threading
 import time
+from dataclasses import dataclass
 
 from app import db, funda, notifier
 from app.bot_v2 import build_application
@@ -11,27 +12,73 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname
 logger = logging.getLogger("runner")
 
 
+@dataclass
+class SearchBackoff:
+    failures: int = 0
+    retry_at: float = 0.0
+
+    def ready(self, now: float) -> bool:
+        return now >= self.retry_at
+
+    def success(self) -> None:
+        self.failures = 0
+        self.retry_at = 0.0
+
+    def failure(self, now: float, base_seconds: int, max_seconds: int) -> int:
+        self.failures += 1
+        delay = min(base_seconds * (2 ** (self.failures - 1)), max_seconds)
+        self.retry_at = now + delay
+        return delay
+
+
 def monitor(cfg):
     first_run = not db.is_seeded(cfg.DB_PATH)
+    backoffs = {}
+
     while True:
+        now = time.monotonic()
         searches = db.get_active_searches(cfg.DB_PATH)
         searches = [s for s in searches if s.get("language") in ("nl", "en")]
         if not searches:
             logger.info("No active Telegram searches")
+
         for search in searches:
+            chat_id = search["chat_id"]
+            state = backoffs.setdefault(chat_id, SearchBackoff())
+
+            if not state.ready(now):
+                remaining = max(1, int(state.retry_at - now))
+                logger.info("Skipping chat %s: Funda search backoff active (%ss remaining)", chat_id, remaining)
+                continue
+
             try:
                 listings = funda.search(search, cfg.MAX_SEARCH_PAGES)
-                logger.info("Chat %s: %d Funda results", search["chat_id"], len(listings))
+                state.success()
+                logger.info("Chat %s: Funda search succeeded (%d results)", chat_id, len(listings))
+
                 for listing in listings:
-                    if not db.is_new_for_search(cfg.DB_PATH, search["chat_id"], listing["url"]):
+                    if not db.is_new_for_search(cfg.DB_PATH, chat_id, listing["url"]):
                         continue
-                    db.mark_search_seen(cfg.DB_PATH, search["chat_id"], listing["url"])
+                    db.mark_search_seen(cfg.DB_PATH, chat_id, listing["url"])
                     if db.is_new(cfg.DB_PATH, listing["url"]):
                         db.mark_seen(cfg.DB_PATH, listing)
                     if not first_run or cfg.NOTIFY_ON_FIRST_RUN:
-                        notifier.send(cfg, listing, chat_id=search["chat_id"], language=search["language"])
-            except Exception:
-                logger.exception("Search failed for chat %s", search["chat_id"])
+                        notifier.send(cfg, listing, chat_id=chat_id, language=search["language"])
+            except Exception as exc:
+                delay = state.failure(
+                    time.monotonic(),
+                    cfg.FUNDA_BACKOFF_BASE_SECONDS,
+                    cfg.FUNDA_BACKOFF_MAX_SECONDS,
+                )
+                logger.warning(
+                    "Funda search failed for chat %s (%s). Backing off for %s seconds (failure #%s)",
+                    chat_id,
+                    exc,
+                    delay,
+                    state.failures,
+                    exc_info=True,
+                )
+
         first_run = False
         time.sleep(cfg.POLL_INTERVAL_SECONDS)
 
