@@ -1,8 +1,23 @@
 import logging
 
+import funda._transport as funda_transport
+from funda.constants import FINGERPRINT_POOL
 from funda import Funda
 
 logger = logging.getLogger("funda")
+
+# Funda's transport rotates through several client fingerprints. Some of the
+# curl_cffi-based fingerprints can fail with HTTP/2 stream resets in Docker.
+# Keep the TLS-based fingerprints, which use the library's TLS transport and
+# avoid the failing curl HTTP/2 path.
+_TLS_FINGERPRINTS = tuple(
+    fingerprint
+    for fingerprint in FINGERPRINT_POOL
+    if fingerprint.kind == "tls_ja3"
+)
+
+funda_transport.FINGERPRINT_POOL = _TLS_FINGERPRINTS
+funda_transport._FundaTransport._cached_fingerprint_index = None
 
 
 def _clean_listing(item) -> dict:
@@ -45,7 +60,12 @@ def search(search: dict, max_pages: int = 3) -> list[dict]:
         filters["radius_km"] = search["radius_km"]
 
     filters = {key: value for key, value in filters.items() if value is not None}
-    logger.info("Funda search: locations=%s filters=%s", locations, filters)
+    logger.info(
+        "Funda search: locations=%s filters=%s transport_fingerprints=%d",
+        locations,
+        filters,
+        len(_TLS_FINGERPRINTS),
+    )
 
     results = []
     with Funda(timeout=30, max_retries=3) as client:
