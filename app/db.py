@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 SEARCH_COLUMNS = {
+    "language": "TEXT NOT NULL DEFAULT ''",
     "min_price": "INTEGER NOT NULL DEFAULT 0", "max_price": "INTEGER NOT NULL DEFAULT 0",
     "min_sqm": "INTEGER NOT NULL DEFAULT 0", "max_sqm": "INTEGER NOT NULL DEFAULT 0",
     "min_rooms": "INTEGER NOT NULL DEFAULT 0", "max_rooms": "INTEGER NOT NULL DEFAULT 0",
@@ -63,7 +64,7 @@ def mark_search_seen(db_path: str, chat_id: str, url: str) -> None:
 
 def get_search(db_path: str, chat_id: str):
     with _connect(db_path) as con:
-        row = con.execute("""SELECT chat_id, min_price, max_price, min_sqm, max_sqm,
+        row = con.execute("""SELECT chat_id, language, min_price, max_price, min_sqm, max_sqm,
             min_rooms, max_rooms, min_bedrooms, max_bedrooms, min_year, max_year,
             radius_km, cities, object_types, energy_labels, active
             FROM searches WHERE chat_id = ?""", (str(chat_id),)).fetchone()
@@ -72,37 +73,38 @@ def get_search(db_path: str, chat_id: str):
 
 def save_search(db_path: str, chat_id: str, search: dict) -> None:
     now = datetime.now(timezone.utc).isoformat()
-    values = (str(chat_id), search.get("min_price", 0), search.get("max_price", 0), search.get("min_sqm", 0),
-              search.get("max_sqm", 0), search.get("min_rooms", 0), search.get("max_rooms", 0),
+    values = (str(chat_id), search.get("language", ""), search.get("min_price", 0), search.get("max_price", 0),
+              search.get("min_sqm", 0), search.get("max_sqm", 0), search.get("min_rooms", 0), search.get("max_rooms", 0),
               search.get("min_bedrooms", 0), search.get("max_bedrooms", 0), search.get("min_year", 0),
               search.get("max_year", 0), search.get("radius_km", 0), ",".join(_clean(search.get("cities", []))),
               ",".join(_clean(search.get("object_types", []))), ",".join(_clean(search.get("energy_labels", []))),
               int(bool(search.get("active", True))), now)
     with _connect(db_path) as con:
         con.execute("""INSERT INTO searches
-            (chat_id,min_price,max_price,min_sqm,max_sqm,min_rooms,max_rooms,min_bedrooms,max_bedrooms,
+            (chat_id,language,min_price,max_price,min_sqm,max_sqm,min_rooms,max_rooms,min_bedrooms,max_bedrooms,
              min_year,max_year,radius_km,cities,object_types,energy_labels,active,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(chat_id) DO UPDATE SET
-             min_price=excluded.min_price,max_price=excluded.max_price,min_sqm=excluded.min_sqm,max_sqm=excluded.max_sqm,
-             min_rooms=excluded.min_rooms,max_rooms=excluded.max_rooms,min_bedrooms=excluded.min_bedrooms,max_bedrooms=excluded.max_bedrooms,
-             min_year=excluded.min_year,max_year=excluded.max_year,radius_km=excluded.radius_km,cities=excluded.cities,
-             object_types=excluded.object_types,energy_labels=excluded.energy_labels,active=excluded.active,updated_at=excluded.updated_at""", values)
+             language=excluded.language,min_price=excluded.min_price,max_price=excluded.max_price,
+             min_sqm=excluded.min_sqm,max_sqm=excluded.max_sqm,min_rooms=excluded.min_rooms,max_rooms=excluded.max_rooms,
+             min_bedrooms=excluded.min_bedrooms,max_bedrooms=excluded.max_bedrooms,min_year=excluded.min_year,max_year=excluded.max_year,
+             radius_km=excluded.radius_km,cities=excluded.cities,object_types=excluded.object_types,
+             energy_labels=excluded.energy_labels,active=excluded.active,updated_at=excluded.updated_at""", values)
 
 
 def get_active_searches(db_path: str) -> list[dict]:
     with _connect(db_path) as con:
-        rows = con.execute("""SELECT chat_id,min_price,max_price,min_sqm,max_sqm,min_rooms,max_rooms,
+        rows = con.execute("""SELECT chat_id,language,min_price,max_price,min_sqm,max_sqm,min_rooms,max_rooms,
             min_bedrooms,max_bedrooms,min_year,max_year,radius_km,cities,object_types,energy_labels,active
             FROM searches WHERE active=1""").fetchall()
     return [_row_to_search(row) for row in rows]
 
 
 def _row_to_search(row):
-    return {"chat_id": row[0], "min_price": row[1], "max_price": row[2], "min_sqm": row[3], "max_sqm": row[4],
-            "min_rooms": row[5], "max_rooms": row[6], "min_bedrooms": row[7], "max_bedrooms": row[8],
-            "min_year": row[9], "max_year": row[10], "radius_km": row[11], "cities": _split(row[12]),
-            "object_types": _split(row[13]), "energy_labels": _split(row[14]), "active": bool(row[15])}
+    return {"chat_id": row[0], "language": row[1], "min_price": row[2], "max_price": row[3], "min_sqm": row[4], "max_sqm": row[5],
+            "min_rooms": row[6], "max_rooms": row[7], "min_bedrooms": row[8], "max_bedrooms": row[9],
+            "min_year": row[10], "max_year": row[11], "radius_km": row[12], "cities": _split(row[13]),
+            "object_types": _split(row[14]), "energy_labels": _split(row[15]), "active": bool(row[16])}
 
 
 def _split(value):
