@@ -11,6 +11,11 @@ capture below, with your filters already baked in), parses the results, applies 
 filters, and sends a Telegram message for any listing URL it hasn't seen before. The first run
 seeds the database silently so you don't get flooded with every current listing on day one.
 
+
+## How to setup:
+
+
+
 ## 1. Capture the Funda request
 
 Funda's search results are loaded via an internal search API, not plain HTML — same as the
