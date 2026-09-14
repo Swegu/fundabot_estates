@@ -1,3 +1,4 @@
+import json
 import logging
 from urllib.parse import urlencode
 
@@ -269,20 +270,100 @@ async def on(update, context): await set_monitoring(update, True)
 async def off(update, context): await set_monitoring(update, False)
 
 
+_CONSTRUCTION_PERIODS = (
+    ("before_1906", 0, 1905),
+    ("1906_to_1930", 1906, 1930),
+    ("1931_to_1944", 1931, 1944),
+    ("1945_to_1959", 1945, 1959),
+    ("1960_to_1970", 1960, 1970),
+    ("1971_to_1980", 1971, 1980),
+    ("1981_to_1990", 1981, 1990),
+    ("1991_to_2000", 1991, 2000),
+    ("2001_to_2010", 2001, 2010),
+    ("after_2020", 2021, 9999),
+)
+
+
+def _funda_json_array(values):
+    return json.dumps(values, separators=(",", ":"))
+
+
+def _range_value(minimum, maximum):
+    if not minimum and not maximum:
+        return None
+    low = str(minimum) if minimum else ""
+    high = str(maximum) if maximum else ""
+    return f"{low}-{high}"
+
+
+def _construction_period(search):
+    minimum = int(search.get("min_year") or 0)
+    maximum = int(search.get("max_year") or 0)
+    if not minimum and not maximum:
+        return None
+    for period, period_min, period_max in _CONSTRUCTION_PERIODS:
+        if minimum == period_min and (maximum == period_max or (period == "after_2020" and maximum == 0)):
+            return period
+    return None
+
+
 def build_funda_link(search: dict) -> str:
-    """Build a Funda buy-search URL matching at least the selected location."""
-    params = {}
-    cities = [city for city in search.get("cities", []) if city]
+    """Build a Funda buy-search URL from all filters Funda exposes in its URL."""
+    params = []
+    cities = [city.strip().lower() for city in search.get("cities", []) if city and city.strip()]
+    radius_km = int(search.get("radius_km") or 0)
+
     if cities:
-        params["selected_area"] = cities[0]
-    return "https://www.funda.nl/zoeken/koop" + ("?" + urlencode(params) if params else "")
+        selected_areas = cities
+        if radius_km:
+            if len(cities) == 1:
+                selected_areas = [f"{cities[0]},+{radius_km}km"]
+            else:
+                raise ValueError("Funda radius links require exactly one location")
+        params.append(("selected_area", _funda_json_array(selected_areas)))
+
+    value = _range_value(search.get("min_price"), search.get("max_price"))
+    if value:
+        params.append(("price", value))
+
+    value = _range_value(search.get("min_sqm"), search.get("max_sqm"))
+    if value:
+        params.append(("floor_area", value))
+
+    value = _range_value(search.get("min_rooms"), search.get("max_rooms"))
+    if value:
+        params.append(("rooms", value))
+
+    value = _range_value(search.get("min_bedrooms"), search.get("max_bedrooms"))
+    if value:
+        params.append(("bedrooms", value))
+
+    object_types = [value.strip().lower() for value in search.get("object_types", []) if value and value.strip()]
+    if object_types:
+        params.append(("object_type", _funda_json_array(object_types)))
+
+    energy_labels = [value.strip().upper() for value in search.get("energy_labels", []) if value and value.strip()]
+    if energy_labels:
+        params.append(("energy_label", _funda_json_array(energy_labels)))
+
+    construction_period = _construction_period(search)
+    if construction_period:
+        params.append(("construction_period", _funda_json_array([construction_period])))
+
+    query = urlencode(params)
+    return "https://www.funda.nl/zoeken/koop" + (f"?{query}" if query else "")
 
 
 async def link(update, context):
     s = require_language(update)
     if not s:
         await show_language(update.message); return
-    await update.message.reply_text(t(s, "link") + "\n" + build_funda_link(s), disable_web_page_preview=True)
+    try:
+        funda_link = build_funda_link(s)
+    except ValueError as exc:
+        await update.message.reply_text(str(exc))
+        return
+    await update.message.reply_text(t(s, "link") + "\n" + funda_link, disable_web_page_preview=True)
 
 
 async def language_command(update, context):
