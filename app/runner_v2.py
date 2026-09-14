@@ -13,47 +13,53 @@ logger = logging.getLogger("runner")
 
 
 @dataclass
-class SearchBackoff:
+class SearchState:
     failures: int = 0
-    retry_at: float = 0.0
+    next_run: float = 0.0
 
-    def ready(self, now: float) -> bool:
-        return now >= self.retry_at
-
-    def success(self) -> None:
+    def schedule_success(self, now: float, interval: int) -> None:
         self.failures = 0
-        self.retry_at = 0.0
+        self.next_run = now + interval
 
-    def failure(self, now: float, base_seconds: int, max_seconds: int) -> int:
+    def schedule_failure(self, now: float, base_seconds: int, max_seconds: int) -> int:
         self.failures += 1
         delay = min(base_seconds * (2 ** (self.failures - 1)), max_seconds)
-        self.retry_at = now + delay
+        self.next_run = now + delay
         return delay
 
 
 def monitor(cfg):
     first_run = not db.is_seeded(cfg.DB_PATH)
-    backoffs = {}
+    states = {}
 
     while True:
         now = time.monotonic()
         searches = db.get_active_searches(cfg.DB_PATH)
         searches = [s for s in searches if s.get("language") in ("nl", "en")]
+
         if not searches:
             logger.info("No active Telegram searches")
+            time.sleep(cfg.POLL_INTERVAL_SECONDS)
+            continue
+
+        active_ids = set()
+        next_wakeup = now + cfg.POLL_INTERVAL_SECONDS
 
         for search in searches:
             chat_id = search["chat_id"]
-            state = backoffs.setdefault(chat_id, SearchBackoff())
+            active_ids.add(chat_id)
+            state = states.setdefault(chat_id, SearchState())
 
-            if not state.ready(now):
-                remaining = max(1, int(state.retry_at - now))
-                logger.info("Skipping chat %s: Funda search backoff active (%ss remaining)", chat_id, remaining)
+            if state.next_run == 0.0:
+                state.next_run = now
+
+            if now < state.next_run:
+                next_wakeup = min(next_wakeup, state.next_run)
                 continue
 
             try:
                 listings = funda.search(search, cfg.MAX_SEARCH_PAGES)
-                state.success()
+                state.schedule_success(time.monotonic(), cfg.POLL_INTERVAL_SECONDS)
                 logger.info("Chat %s: Funda search succeeded (%d results)", chat_id, len(listings))
 
                 for listing in listings:
@@ -65,13 +71,13 @@ def monitor(cfg):
                     if not first_run or cfg.NOTIFY_ON_FIRST_RUN:
                         notifier.send(cfg, listing, chat_id=chat_id, language=search["language"])
             except Exception as exc:
-                delay = state.failure(
+                delay = state.schedule_failure(
                     time.monotonic(),
                     cfg.FUNDA_BACKOFF_BASE_SECONDS,
                     cfg.FUNDA_BACKOFF_MAX_SECONDS,
                 )
                 logger.warning(
-                    "Funda search failed for chat %s (%s). Backing off for %s seconds (failure #%s)",
+                    "Funda search failed for chat %s (%s). Retrying in %s seconds (failure #%s)",
                     chat_id,
                     exc,
                     delay,
@@ -79,8 +85,15 @@ def monitor(cfg):
                     exc_info=True,
                 )
 
+            next_wakeup = min(next_wakeup, state.next_run)
+
+        for chat_id in list(states):
+            if chat_id not in active_ids:
+                del states[chat_id]
+
         first_run = False
-        time.sleep(cfg.POLL_INTERVAL_SECONDS)
+        sleep_for = max(1.0, next_wakeup - time.monotonic())
+        time.sleep(min(sleep_for, cfg.POLL_INTERVAL_SECONDS))
 
 
 def main():
