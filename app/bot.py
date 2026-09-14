@@ -1,165 +1,399 @@
-import asyncio
-import logging
-from urllib.parse import quote_plus
-
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters as tg_filters
 
 from app import db
 from app.config import Config
 
-logger = logging.getLogger("bot")
+
+TEXT = {
+    "en": {
+        "welcome": "Welcome to the Funda property bot.",
+        "choose_language": "Please choose your language:",
+        "language_saved": "Language set to English.",
+        "filters_intro": "Configure your Funda search below. You can use the buttons or commands.",
+        "location": "Location", "price": "Price", "area": "Living area", "rooms": "Rooms",
+        "bedrooms": "Bedrooms", "year": "Construction year", "type": "Property type",
+        "energy": "Energy label", "radius": "Radius", "language": "Language",
+        "start_monitoring": "Start monitoring", "stop_monitoring": "Stop monitoring",
+        "filters": "My filters", "clear": "Clear filters", "all_locations": "all locations",
+        "all_types": "all property types", "all_labels": "all labels", "no_limit": "no limit",
+        "monitoring": "Monitoring", "on": "on", "off": "off", "none": "none",
+        "back": "Back", "save": "Save", "cancel": "Cancel", "change_language": "Change language",
+        "enter_range": "Enter MIN MAX. Example: {example}",
+        "enter_location": "Enter one or more cities separated with +. Example: Rotterdam+Utrecht",
+        "enter_type": "Enter property types separated with +. Example: house+apartment",
+        "enter_energy": "Enter energy labels separated with +. Example: A+B+C",
+        "enter_radius": "Enter radius in km: 0, 1, 2, 5, 10, 15, 30 or 50.",
+        "invalid": "That value is not valid. Please try again.",
+        "range_usage": "Use /{label} MIN MAX",
+        "saved": "Filter updated.",
+        "monitor_started": "Monitoring started.",
+        "monitor_stopped": "Monitoring stopped.",
+        "nothing_to_clear": "Filters cleared.",
+        "help": "Use the buttons to configure your search. Commands are also available with /help.",
+        "link": "Funda search link:",
+        "language_first": "Please choose a language first.",
+    },
+    "nl": {
+        "welcome": "Welkom bij de Funda koopbot.",
+        "choose_language": "Kies je taal:",
+        "language_saved": "Taal ingesteld op Nederlands.",
+        "filters_intro": "Stel hieronder je Funda-zoekopdracht in. Je kunt de knoppen of commando's gebruiken.",
+        "location": "Locatie", "price": "Prijs", "area": "Woonoppervlak", "rooms": "Kamers",
+        "bedrooms": "Slaapkamers", "year": "Bouwjaar", "type": "Woningtype",
+        "energy": "Energielabel", "radius": "Straal", "language": "Taal",
+        "start_monitoring": "Monitoring starten", "stop_monitoring": "Monitoring stoppen",
+        "filters": "Filters wissen", "clear": "Filters wissen", "all_locations": "alle locaties",
+        "all_types": "alle woningtypen", "all_labels": "alle labels", "no_limit": "geen limiet",
+        "monitoring": "Monitoring", "on": "aan", "off": "uit", "none": "geen",
+        "back": "Terug", "save": "Opslaan", "cancel": "Annuleren", "change_language": "Taal wijzigen",
+        "enter_range": "Voer MIN MAX in. Bijvoorbeeld: {example}",
+        "enter_location": "Voer één of meer steden in, gescheiden met +. Bijvoorbeeld: Rotterdam+Utrecht",
+        "enter_type": "Voer woningtypen in, gescheiden met +. Bijvoorbeeld: house+apartment",
+        "enter_energy": "Voer energielabels in, gescheiden met +. Bijvoorbeeld: A+B+C",
+        "enter_radius": "Voer straal in km in: 0, 1, 2, 5, 10, 15, 30 of 50.",
+        "invalid": "Deze waarde is niet geldig. Probeer opnieuw.",
+        "range_usage": "Gebruik /{label} MIN MAX",
+        "saved": "Filter bijgewerkt.",
+        "monitor_started": "Monitoring gestart.",
+        "monitor_stopped": "Monitoring gestopt.",
+        "nothing_to_clear": "Filters gewist.",
+        "help": "Gebruik de knoppen om je zoekopdracht in te stellen. Commando's zijn ook beschikbaar via /help.",
+        "link": "Funda zoeklink:",
+        "language_first": "Kies eerst een taal.",
+    },
+}
 
 
-def _search(chat_id: int) -> dict:
-    return db.get_search(Config.DB_PATH, str(chat_id)) or {
-        "chat_id": str(chat_id), "min_price": 0, "max_price": 0, "min_sqm": 0,
-        "cities": [], "active": True,
+def default_search(chat_id, language=""):
+    return {
+        "chat_id": str(chat_id), "language": language,
+        "min_price": 0, "max_price": 0, "min_sqm": 0, "max_sqm": 0,
+        "min_rooms": 0, "max_rooms": 0, "min_bedrooms": 0, "max_bedrooms": 0,
+        "min_year": 0, "max_year": 0, "radius_km": 0, "cities": [], "object_types": [],
+        "energy_labels": [], "active": False,
     }
 
 
-def _summary(s: dict) -> str:
-    def money(v): return "geen limiet" if not v else f"€{v:,}".replace(",", ".")
-    cities = ", ".join(s["cities"]) if s["cities"] else "alle locaties"
-    return (
-        "🔎 *Funda koopfilters*\n\n"
-        f"📍 Locatie: {cities}\n"
-        f"💰 Prijs: {money(s['min_price'])} – {money(s['max_price'])}\n"
-        f"📐 Woonoppervlak: {s['min_sqm'] or 'geen minimum'} m²\n"
-        f"▶️ Monitoring: {'aan' if s['active'] else 'uit'}"
-    )
+def get_search(chat_id):
+    return db.get_search(Config.DB_PATH, str(chat_id)) or default_search(chat_id)
 
 
-def _keyboard():
+def lang(search):
+    return search.get("language") if search.get("language") in TEXT else ""
+
+
+def t(search, key, **kwargs):
+    language = lang(search) or "en"
+    return TEXT[language][key].format(**kwargs)
+
+
+def language_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("📍 Locatie", callback_data="set_city"),
-         InlineKeyboardButton("💰 Prijs", callback_data="set_price")],
-        [InlineKeyboardButton("📐 Oppervlak", callback_data="set_sqm")],
-        [InlineKeyboardButton("▶️ Monitoring aan/uit", callback_data="toggle")],
-        [InlineKeyboardButton("🔗 Funda zoeklink", callback_data="link")],
+        [InlineKeyboardButton("🇳🇱 Nederlands", callback_data="language_nl"),
+         InlineKeyboardButton("🇬🇧 English", callback_data="language_en")]
     ])
 
 
+def main_keyboard(s):
+    buttons = [
+        [InlineKeyboardButton(f"📍 {t(s, 'location')}", callback_data="edit_city"), InlineKeyboardButton(f"💰 {t(s, 'price')}", callback_data="edit_price")],
+        [InlineKeyboardButton(f"📐 {t(s, 'area')}", callback_data="edit_sqm"), InlineKeyboardButton(f"🚪 {t(s, 'rooms')}", callback_data="edit_rooms")],
+        [InlineKeyboardButton(f"🛏 {t(s, 'bedrooms')}", callback_data="edit_bedrooms"), InlineKeyboardButton(f"🏗 {t(s, 'year')}", callback_data="edit_year")],
+        [InlineKeyboardButton(f"🏡 {t(s, 'type')}", callback_data="edit_type"), InlineKeyboardButton(f"⚡ {t(s, 'energy')}", callback_data="edit_energy")],
+        [InlineKeyboardButton(f"📏 {t(s, 'radius')}", callback_data="edit_radius"), InlineKeyboardButton(f"🧹 {t(s, 'clear')}", callback_data="clear")],
+        [InlineKeyboardButton(f"⚙️ {t(s, 'filters')}", callback_data="show_filters"), InlineKeyboardButton(f"🌐 {t(s, 'change_language')}", callback_data="choose_language")],
+    ]
+    buttons.append([
+        InlineKeyboardButton(
+            f"✅ {t(s, 'stop_monitoring') if s['active'] else t(s, 'start_monitoring')}",
+            callback_data="toggle_monitoring",
+        )
+    ])
+    return InlineKeyboardMarkup(buttons)
+
+
+def fmt(v, suffix="", language="en"):
+    if not v:
+        return TEXT[language]["none"]
+    return f"{v}{suffix}"
+
+
+def summary(s):
+    language = lang(s) or "en"
+    locations = ", ".join(s["cities"]) if s["cities"] else TEXT[language]["all_locations"]
+    types = ", ".join(s["object_types"]) if s["object_types"] else TEXT[language]["all_types"]
+    labels = ", ".join(s["energy_labels"]) if s["energy_labels"] else TEXT[language]["all_labels"]
+    price = f"€{s['min_price']:,} – €{s['max_price']:,}".replace(",", ".") if s["min_price"] or s["max_price"] else TEXT[language]["no_limit"]
+    return (
+        f"🏠 *Funda {'property search' if language == 'en' else 'koop zoeken'}*\n\n"
+        f"📍 {TEXT[language]['location']}: {locations}\n"
+        f"📏 {TEXT[language]['radius']}: {fmt(s['radius_km'], ' km', language)}\n"
+        f"💰 {TEXT[language]['price']}: {price}\n"
+        f"📐 {TEXT[language]['area']}: {fmt(s['min_sqm'], ' m²', language)} – {fmt(s['max_sqm'], ' m²', language)}\n"
+        f"🚪 {TEXT[language]['rooms']}: {fmt(s['min_rooms'], '', language)} – {fmt(s['max_rooms'], '', language)}\n"
+        f"🛏 {TEXT[language]['bedrooms']}: {fmt(s['min_bedrooms'], '', language)} – {fmt(s['max_bedrooms'], '', language)}\n"
+        f"🏗 {TEXT[language]['year']}: {fmt(s['min_year'], '', language)} – {fmt(s['max_year'], '', language)}\n"
+        f"🏡 {TEXT[language]['type']}: {types}\n"
+        f"⚡ {TEXT[language]['energy']}: {labels}\n"
+        f"▶️ {TEXT[language]['monitoring']}: {TEXT[language]['on'] if s['active'] else TEXT[language]['off']}"
+    )
+
+
+def require_language(update):
+    s = get_search(update.effective_chat.id)
+    return s if lang(s) else None
+
+
+async def show_language(message):
+    await message.reply_text("Please choose your language / Kies je taal:", reply_markup=language_keyboard())
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    s = get_search(update.effective_chat.id)
+    if not lang(s):
+        await update.message.reply_text("Welcome / Welkom!\n\nPlease choose your language / Kies je taal:", reply_markup=language_keyboard())
+        return
     await update.message.reply_text(
-        "🏠 *Funda Koop Bot*\n\nGebruik /filters om je zoekopdracht in te stellen.\n"
-        "/help toont alle commando's.", parse_mode="Markdown", reply_markup=_keyboard()
+        f"{t(s, 'welcome')}\n\n{t(s, 'filters_intro')}",
+        reply_markup=main_keyboard(s),
     )
 
 
-async def filters(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(_summary(_search(update.effective_chat.id)), parse_mode="Markdown", reply_markup=_keyboard())
+async def filters_command(update, context):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
+    await update.message.reply_text(summary(s), parse_mode="Markdown", reply_markup=main_keyboard(s))
 
 
-async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await filters(update, context)
+async def help_command(update, context):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
+    await update.message.reply_text(t(s, "help") + "\n\n/city Rotterdam+Utrecht\n/price 300000 500000\n/sqm 80 150\n/rooms 3 6\n/bedrooms 2 4\n/year 1990 2026\n/type house+apartment\n/energy A+B+C\n/radius 10\n/clear\n/on\n/off\n/link", parse_mode="Markdown")
 
 
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "*Commando's*\n\n/filters – toon filters\n"
-        "/price MIN MAX – bijv. /price 300000 500000\n"
-        "/sqm MIN – bijv. /sqm 80\n"
-        "/city Rotterdam – locatie instellen\n"
-        "/city – locatie wissen\n"
-        "/on en /off – monitoring\n"
-        "/link – maak een Funda zoeklink",
-        parse_mode="Markdown",
-    )
+def parse_range(args, label, s):
+    if len(args) != 2:
+        raise ValueError(t(s, "range_usage", label=label))
+    a, b = int(args[0]), int(args[1])
+    if a < 0 or b < 0 or (b and a > b):
+        raise ValueError(t(s, "invalid"))
+    return a, b
 
 
-async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def save_range(update, context, key_min, key_max, label):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
     try:
-        values = [int(x) for x in context.args]
-        if len(values) != 2 or values[0] < 0 or values[1] < 0 or (values[1] and values[0] > values[1]):
-            raise ValueError
-    except ValueError:
-        await update.message.reply_text("Gebruik: /price MIN MAX\nVoor geen minimum/maximum gebruik 0.")
-        return
-    s = _search(update.effective_chat.id)
-    s.update(min_price=values[0], max_price=values[1])
+        a, b = parse_range(context.args, label, s)
+    except (ValueError, TypeError):
+        await update.message.reply_text(t(s, "invalid")); return
+    s[key_min], s[key_max] = a, b
     db.save_search(Config.DB_PATH, update.effective_chat.id, s)
-    await filters(update, context)
+    await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
 
 
-async def sqm(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def price(update, context): await save_range(update, context, "min_price", "max_price", "price")
+async def sqm(update, context): await save_range(update, context, "min_sqm", "max_sqm", "sqm")
+async def rooms(update, context): await save_range(update, context, "min_rooms", "max_rooms", "rooms")
+async def bedrooms(update, context): await save_range(update, context, "min_bedrooms", "max_bedrooms", "bedrooms")
+async def year(update, context): await save_range(update, context, "min_year", "max_year", "year")
+
+
+async def city(update, context):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
+    s["cities"] = [x.strip().lower() for x in " ".join(context.args).replace(",", "+").split("+") if x.strip()]
+    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
+
+
+async def type_command(update, context):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
+    s["object_types"] = [x.strip().lower() for x in " ".join(context.args).replace(",", "+").split("+") if x.strip()]
+    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
+
+
+async def energy(update, context):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
+    s["energy_labels"] = [x.strip().upper() for x in " ".join(context.args).replace(",", "+").split("+") if x.strip()]
+    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
+
+
+async def radius(update, context):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
     try:
-        value = int(context.args[0]) if len(context.args) == 1 else -1
-        if value < 0: raise ValueError
-    except ValueError:
-        await update.message.reply_text("Gebruik: /sqm MIN, bijvoorbeeld /sqm 80")
-        return
-    s = _search(update.effective_chat.id)
-    s["min_sqm"] = value
+        value = int(context.args[0])
+        if value not in (0, 1, 2, 5, 10, 15, 30, 50): raise ValueError
+    except (ValueError, IndexError):
+        await update.message.reply_text(t(s, "invalid")); return
+    s["radius_km"] = value
     db.save_search(Config.DB_PATH, update.effective_chat.id, s)
-    await filters(update, context)
+    await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
 
 
-async def city(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    s = _search(update.effective_chat.id)
-    s["cities"] = [" ".join(context.args).strip().lower()] if context.args else []
+async def clear(update, context):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
+    new_search = default_search(update.effective_chat.id, s["language"])
+    db.save_search(Config.DB_PATH, update.effective_chat.id, new_search)
+    await update.message.reply_text(t(new_search, "nothing_to_clear"), reply_markup=main_keyboard(new_search))
+
+
+async def set_monitoring(update, active):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
+    s["active"] = active
     db.save_search(Config.DB_PATH, update.effective_chat.id, s)
-    await filters(update, context)
+    await update.message.reply_text(t(s, "monitor_started" if active else "monitor_stopped"), reply_markup=main_keyboard(s))
 
 
-async def on(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    s = _search(update.effective_chat.id); s["active"] = True
-    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
-    await filters(update, context)
+async def on(update, context): await set_monitoring(update, True)
+async def off(update, context): await set_monitoring(update, False)
 
 
-async def off(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    s = _search(update.effective_chat.id); s["active"] = False
-    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
-    await filters(update, context)
+async def link(update, context):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
+    location = "+".join(s["cities"])
+    base = "https://www.funda.nl/zoeken/koop/"
+    await update.message.reply_text(t(s, "link") + "\n" + base + (location + "/" if location else ""), disable_web_page_preview=True)
 
 
-def _funda_link(s: dict) -> str:
-    # The exact internal Funda request remains configured separately. This link is a
-    # convenient human-facing search URL; the monitor still uses FUNDA_QUERY_URL/POST_DATA.
-    parts = []
-    if s["cities"]:
-        parts.append(f"selected_area=[{quote_plus(s['cities'][0])}]")
-    if s["min_price"]: parts.append(f"price_min={s['min_price']}")
-    if s["max_price"]: parts.append(f"price_max={s['max_price']}")
-    if s["min_sqm"]: parts.append(f"floor_area_min={s['min_sqm']}")
-    return "https://www.funda.nl/zoeken/koop/" + ("?" + "&".join(parts) if parts else "")
+async def language_command(update, context):
+    await show_language(update.message)
 
 
-async def link(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    s = _search(update.effective_chat.id)
-    await update.message.reply_text(_funda_link(s), disable_web_page_preview=True)
+def pending_prompt(s, action):
+    language = lang(s) or "en"
+    prompts = {
+        "city": TEXT[language]["enter_location"],
+        "price": TEXT[language]["enter_range"].format(example="300000 500000"),
+        "sqm": TEXT[language]["enter_range"].format(example="80 150"),
+        "rooms": TEXT[language]["enter_range"].format(example="3 6"),
+        "bedrooms": TEXT[language]["enter_range"].format(example="2 4"),
+        "year": TEXT[language]["enter_range"].format(example="1990 2026"),
+        "type": TEXT[language]["enter_type"],
+        "energy": TEXT[language]["enter_energy"],
+        "radius": TEXT[language]["enter_radius"],
+    }
+    return prompts[action]
 
 
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    s = _search(query.message.chat.id)
-    if query.data == "toggle":
+    q = update.callback_query
+    await q.answer()
+    chat_id = q.message.chat.id
+
+    if q.data in ("language_nl", "language_en"):
+        selected = q.data.split("_", 1)[1]
+        s = get_search(chat_id)
+        s["language"] = selected
+        db.save_search(Config.DB_PATH, chat_id, s)
+        await q.edit_message_text(
+            TEXT[selected]["language_saved"] + "\n\n" + TEXT[selected]["filters_intro"] + "\n\n" + summary(s),
+            parse_mode="Markdown",
+            reply_markup=main_keyboard(s),
+        )
+        return
+
+    s = get_search(chat_id)
+    if not lang(s):
+        await show_language(q.message)
+        return
+
+    if q.data == "choose_language":
+        await show_language(q.message)
+        return
+    if q.data == "show_filters":
+        await q.message.reply_text(summary(s), parse_mode="Markdown", reply_markup=main_keyboard(s))
+        return
+    if q.data == "toggle_monitoring":
         s["active"] = not s["active"]
-        db.save_search(Config.DB_PATH, query.message.chat.id, s)
-        await query.edit_message_text(_summary(s), parse_mode="Markdown", reply_markup=_keyboard())
-    elif query.data == "link":
-        await query.message.reply_text(_funda_link(s), disable_web_page_preview=True)
-    elif query.data == "set_city":
-        await query.message.reply_text("Gebruik /city Rotterdam (of /city om de locatie te wissen).")
-    elif query.data == "set_price":
-        await query.message.reply_text("Gebruik /price 300000 500000. Gebruik 0 voor geen limiet.")
-    elif query.data == "set_sqm":
-        await query.message.reply_text("Gebruik /sqm 80.")
+        db.save_search(Config.DB_PATH, chat_id, s)
+        await q.edit_message_text(summary(s), parse_mode="Markdown", reply_markup=main_keyboard(s))
+        return
+    if q.data == "clear":
+        s = default_search(chat_id, s["language"])
+        db.save_search(Config.DB_PATH, chat_id, s)
+        await q.edit_message_text(t(s, "nothing_to_clear"), reply_markup=main_keyboard(s))
+        return
+
+    action_map = {
+        "edit_city": "city", "edit_price": "price", "edit_sqm": "sqm", "edit_rooms": "rooms",
+        "edit_bedrooms": "bedrooms", "edit_year": "year", "edit_type": "type", "edit_energy": "energy", "edit_radius": "radius",
+    }
+    action = action_map.get(q.data)
+    if action:
+        context.user_data["pending_filter"] = action
+        await q.message.reply_text(pending_prompt(s, action))
 
 
-def build_application(cfg: Config):
+async def text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message)
+        return
+    action = context.user_data.pop("pending_filter", None)
+    if not action:
+        await update.message.reply_text(t(s, "help"), reply_markup=main_keyboard(s))
+        return
+
+    value = update.message.text.strip()
+    try:
+        if action == "city":
+            s["cities"] = [x.strip().lower() for x in value.replace(",", "+").split("+") if x.strip()]
+        elif action == "type":
+            s["object_types"] = [x.strip().lower() for x in value.replace(",", "+").split("+") if x.strip()]
+        elif action == "energy":
+            s["energy_labels"] = [x.strip().upper() for x in value.replace(",", "+").split("+") if x.strip()]
+        elif action == "radius":
+            radius_value = int(value)
+            if radius_value not in (0, 1, 2, 5, 10, 15, 30, 50): raise ValueError
+            s["radius_km"] = radius_value
+        else:
+            parts = value.replace(",", " ").split()
+            a, b = parse_range(parts, action, s)
+            keys = {
+                "price": ("min_price", "max_price"), "sqm": ("min_sqm", "max_sqm"),
+                "rooms": ("min_rooms", "max_rooms"), "bedrooms": ("min_bedrooms", "max_bedrooms"),
+                "year": ("min_year", "max_year"),
+            }
+            s[keys[action][0]], s[keys[action][1]] = a, b
+    except (ValueError, TypeError):
+        context.user_data["pending_filter"] = action
+        await update.message.reply_text(t(s, "invalid") + "\n\n" + pending_prompt(s, action))
+        return
+
+    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
+
+
+def build_application(cfg):
     app = Application.builder().token(cfg.TELEGRAM_BOT_TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("help", help_command))
-    app.add_handler(CommandHandler("filters", filters))
-    app.add_handler(CommandHandler("status", status))
-    app.add_handler(CommandHandler("price", price))
-    app.add_handler(CommandHandler("sqm", sqm))
-    app.add_handler(CommandHandler("city", city))
-    app.add_handler(CommandHandler("on", on))
-    app.add_handler(CommandHandler("off", off))
-    app.add_handler(CommandHandler("link", link))
+    handlers = {
+        "start": start, "help": help_command, "filters": filters_command, "status": filters_command,
+        "language": language_command, "price": price, "sqm": sqm, "rooms": rooms, "bedrooms": bedrooms,
+        "year": year, "city": city, "type": type_command, "energy": energy, "radius": radius,
+        "clear": clear, "on": on, "off": off, "link": link,
+    }
+    for command, handler in handlers.items():
+        app.add_handler(CommandHandler(command, handler))
     app.add_handler(CallbackQueryHandler(button))
+    app.add_handler(MessageHandler(tg_filters.TEXT & ~tg_filters.COMMAND, text_input))
     return app
