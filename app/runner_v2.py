@@ -5,6 +5,7 @@ import time
 from app import db, funda, notifier
 from app.bot_v2 import build_application
 from app.config import Config
+from app.test_bot import register as register_test_handler
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger("runner")
@@ -40,7 +41,11 @@ def main():
     db.init(cfg.DB_PATH)
     threading.Thread(target=monitor, args=(cfg,), daemon=True, name="funda-monitor").start()
     logger.info("Starting Telegram bot")
-    build_application(cfg).run_polling()
+    app = build_application(cfg)
+    if cfg.TEST_MODE:
+        register_test_handler(app)
+        logger.info("Telegram test mode enabled: /test is available")
+    app.run_polling()
 
 
 if __name__ == "__main__":
