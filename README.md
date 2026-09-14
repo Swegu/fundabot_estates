@@ -2,49 +2,29 @@
 
 A Funda-only property monitoring bot for Telegram. It searches **Funda koop (buy) listings** and sends a Telegram notification when a new matching listing appears.
 
-The project runs as one Docker container with SQLite. Search settings are stored in SQLite and can be changed from Telegram, so you do **not** need to rebuild the container every time you change your filters.
+The bot runs as one Docker container with SQLite. Search settings are stored in SQLite and are controlled from Telegram, so you can change filters without rebuilding or restarting the container.
 
-> **Current status:** the Telegram filter interface is implemented, but the underlying Funda request is still based on a captured Funda `_msearch` request. The bot currently applies the Telegram filters to the listings returned by that request. Dynamic generation of the Funda `_msearch` request will be added later.
+The search client uses Funda's app-facing JSON API through `pyfunda`; the supported search filters include location, price, living area, rooms, bedrooms, property type, energy label, construction year and radius. Funda does not provide a public developer API, so this integration relies on its undocumented app-facing endpoints. citeturn0search2turn2view0
 
 ## 1. What you need
 
 - Docker and Docker Compose
 - A Telegram account
 - A Telegram bot token from BotFather
-- A captured Funda `_msearch` request
+
+No Funda request needs to be captured manually anymore.
 
 ## 2. Get a Telegram bot
 
 1. Open Telegram and message **@BotFather**.
 2. Send `/newbot`.
-3. Choose a name and username for the bot.
-4. BotFather will give you a token. Keep it private.
-5. Start a conversation with your new bot and send it `/start`.
+3. Choose a name and username.
+4. Copy the token BotFather gives you.
+5. Start a conversation with the new bot and send `/start`.
 
-You only need the bot token for the current version. The chat ID is detected from the Telegram conversation and stored in the bot's search configuration.
+Keep the bot token private and do not commit `.env` to Git.
 
-## 3. Capture the Funda search request
-
-The current Funda scraper uses Funda's internal search endpoint rather than scraping the HTML page.
-
-1. Open Funda and select **Koop**.
-2. Configure a broad search that covers the properties you want the bot to monitor.
-3. Open your browser's **Developer Tools → Network**.
-4. Reload the Funda search results.
-5. Search the network requests for `_msearch`.
-6. Find the request to something similar to:
-
-   `https://listing-search-wonen-production.funda.io/_msearch`
-
-7. Record:
-   - the request URL → `FUNDA_QUERY_URL`
-   - the HTTP method → `FUNDA_METHOD`
-   - required request headers → `FUNDA_HEADERS`
-   - the request body → `FUNDA_POST_DATA`
-
-The exact request format can change when Funda changes its website. The captured request should therefore be treated as configuration, not hard-coded application logic.
-
-## 4. Configure `.env`
+## 3. Configure `.env`
 
 Copy the example file:
 
@@ -52,26 +32,23 @@ Copy the example file:
 cp .env.example .env
 ```
 
-Then edit `.env`:
+Edit `.env`:
 
 ```env
 TELEGRAM_BOT_TOKEN=your_bot_token
-
-FUNDA_QUERY_URL=https://listing-search-wonen-production.funda.io/_msearch
-FUNDA_METHOD=POST
-FUNDA_HEADERS={"Content-Type":"application/x-ndjson"}
-FUNDA_POST_DATA={...captured request body...}
-
 DB_PATH=/data/funda-koop.sqlite3
 POLL_INTERVAL_SECONDS=300
+MAX_SEARCH_PAGES=3
 NOTIFY_ON_FIRST_RUN=false
 ```
 
-`POLL_INTERVAL_SECONDS=300` means the bot checks Funda every 5 minutes.
+`POLL_INTERVAL_SECONDS=300` checks each active search every 5 minutes.
 
-`NOTIFY_ON_FIRST_RUN=false` is recommended. On the first run, existing matching listings are added to the database without sending a notification for every existing property.
+`MAX_SEARCH_PAGES=3` means each search checks up to three Funda result pages per polling cycle.
 
-## 5. Start the bot
+`NOTIFY_ON_FIRST_RUN=false` is recommended. Existing listings found during the first scan are stored silently instead of generating a notification storm.
+
+## 4. Start the bot
 
 From the repository directory:
 
@@ -91,103 +68,198 @@ Stop it with:
 docker compose down
 ```
 
-The SQLite database is stored in `./data/funda-koop.sqlite3`, so the seen-listing history survives container restarts and rebuilds.
+The SQLite database is stored in `./data/funda-koop.sqlite3`, so seen-listing history survives container restarts and rebuilds.
 
-## 6. Use the Telegram bot
+## 5. Configure your Funda search from Telegram
 
-Open your bot in Telegram and send:
+Open your bot and send:
 
 ```text
 /start
 ```
 
-You will get the filter menu.
+Then use the commands below.
 
-### Available commands
+### Location
 
-| Command | Example | Purpose |
-|---|---|---|
-| `/start` | `/start` | Open the bot and filter menu |
-| `/help` | `/help` | Show available commands |
-| `/filters` | `/filters` | Show your current search filters |
-| `/status` | `/status` | Show your current search filters |
-| `/price` | `/price 300000 500000` | Set minimum and maximum price |
-| `/sqm` | `/sqm 80` | Set minimum living area |
-| `/city` | `/city Rotterdam` | Search one city |
-| `/city` | `/city` | Clear the city filter |
-| `/on` | `/on` | Enable monitoring |
-| `/off` | `/off` | Disable monitoring |
-| `/link` | `/link` | Show a Funda search URL based on your filters |
+```text
+/city Rotterdam
+```
 
-Use `0` for no price limit:
+Multiple locations can be entered with `+`:
+
+```text
+/city Rotterdam+Utrecht+Den Haag
+```
+
+Clear the location filter with:
+
+```text
+/city
+```
+
+### Price
+
+```text
+/price 300000 500000
+```
+
+This means €300,000 minimum and €500,000 maximum.
+
+Use `0` for no limit:
 
 ```text
 /price 0 500000
+/price 300000 0
+```
+
+### Living area
+
+```text
+/sqm 80 150
+```
+
+### Rooms
+
+```text
+/rooms 3 6
+```
+
+### Bedrooms
+
+```text
+/bedrooms 2 4
+```
+
+### Construction year
+
+```text
+/year 1990 2026
+```
+
+### Property type
+
+```text
+/type house+apartment
+```
+
+### Energy label
+
+```text
+/energy A+B+C
+```
+
+### Radius
+
+```text
+/radius 10
+```
+
+Supported radius values are `1`, `2`, `5`, `10`, `15`, `30` and `50` km. Radius searches require exactly one location.
+
+### Monitoring
+
+Enable monitoring:
+
+```text
+/on
+```
+
+Disable it:
+
+```text
+/off
+```
+
+### View current filters
+
+```text
+/filters
 ```
 
 or:
 
 ```text
-/price 300000 0
+/status
 ```
+
+### Clear all filters
+
+```text
+/clear
+```
+
+### Funda link
+
+```text
+/link
+```
+
+This gives you a human-facing Funda search URL for the configured location. The monitor itself uses the API search generated from your stored filters.
+
+## 6. Example search
+
+For example, to monitor houses in Rotterdam and Utrecht between €300k and €500k, at least 80 m², at least 3 rooms and energy label A/B/C:
+
+```text
+/city Rotterdam+Utrecht
+/price 300000 500000
+/sqm 80 0
+/rooms 3 0
+/type house
+/energy A+B+C
+/on
+```
+
+Then run:
+
+```text
+/filters
+```
+
+to verify the configuration.
+
+## 7. How monitoring works
+
+For every active Telegram search, the monitor:
+
+1. Builds a Funda **koop** search from the stored Telegram filters.
+2. Requests the configured number of result pages.
+3. Orders results by newest listing first.
+4. Checks each listing URL against SQLite.
+5. Stores previously unseen listings.
+6. Sends a Telegram notification for a new listing matching that search.
+
+Funda's current search interface supports filters such as location, price, living area, rooms, bedrooms and other detailed filters; the bot maps these into the Funda search client. citeturn0search0turn2view0
+
+## 8. Multiple Telegram users
+
+Searches are stored by Telegram chat ID. This means different users/chats can have different filters and monitoring can run for all active searches from the same container.
 
 For example:
 
 ```text
-/city Rotterdam
-/price 300000 500000
-/sqm 80
-/on
+Chat A → Rotterdam → €300k–€500k → 80 m²+
+Chat B → Utrecht → €400k–€650k → 100 m²+
 ```
 
-Then use `/filters` to verify the settings.
-
-## 7. How notifications work
-
-Every polling cycle the bot:
-
-1. Requests listings from the configured Funda search.
-2. Applies the Telegram search filters.
-3. Checks whether each listing URL has already been seen.
-4. Stores new listings in SQLite.
-5. Sends a Telegram notification for new matching listings.
-
-A listing is identified by its Funda URL, so the same property is not repeatedly notified on every polling cycle.
-
-## 8. Changing filters
-
-You can change filters while the Docker container is running. For example:
-
-```text
-/price 350000 600000
-/sqm 100
-/city Den Haag
-```
-
-There is no need to restart Docker after changing filters.
+Each chat only receives notifications for its own search.
 
 ## 9. Troubleshooting
 
 ### Bot does not respond
 
-Check the container logs:
+Check:
 
 ```bash
 docker compose logs -f
 ```
 
-Make sure `TELEGRAM_BOT_TOKEN` is correct.
+Make sure `TELEGRAM_BOT_TOKEN` is correct and that the bot is running.
 
-### No listings are found
+### Funda searches fail
 
-First check that the captured `FUNDA_POST_DATA` is still valid. Funda's internal API is undocumented and can change.
-
-You can also test the parser locally:
-
-```bash
-pip install -r requirements.txt
-python -c "from app.config import Config; from app import funda; listings = funda.parse(funda.fetch(Config())); print(len(listings)); print(listings[0] if listings else 'no results')"
-```
+Check the Docker logs for the exact Funda error. Funda's app-facing endpoints are undocumented and can change. The project deliberately keeps the Funda integration behind `app/funda.py` so it can be updated independently if the endpoint or response format changes. citeturn0search2
 
 ### Existing listings generate many notifications
 
@@ -197,11 +269,11 @@ Keep:
 NOTIFY_ON_FIRST_RUN=false
 ```
 
-The first run will seed the database silently. New listings found during later polling cycles will generate notifications.
+The first scan seeds the SQLite database silently.
 
 ### Reset all seen listings
 
-Stop the container and remove the SQLite database:
+Stop the container and remove the database:
 
 ```bash
 docker compose down
@@ -209,15 +281,7 @@ rm -f ./data/funda-koop.sqlite3
 docker compose up -d --build
 ```
 
-This makes the next startup a first run again.
-
-## 10. Important current limitation
-
-The Telegram filters currently work as **post-filters** on the listings returned by the captured Funda request.
-
-For example, if the captured Funda request only searches Rotterdam, changing the Telegram city to Amsterdam cannot make the scraper retrieve Amsterdam listings that were never returned by Funda.
-
-The next development step is to make the bot construct the Funda search request dynamically from the Telegram filters. That will allow the Telegram settings to control the actual Funda search rather than only filtering its results.
+The next startup will treat the current Funda results as the initial database seed.
 
 ## Project structure
 
@@ -228,16 +292,19 @@ hestia_estates/
 ├── requirements.txt
 ├── .env.example
 └── app/
-    ├── bot.py       # Telegram commands and filter UI
-    ├── config.py    # Environment configuration
-    ├── db.py        # SQLite storage
-    ├── funda.py     # Funda request and parser
-    ├── main.py      # Monitoring loop + Telegram application
-    └── notifier.py  # Telegram notifications
+    ├── bot.py        # Original Telegram implementation
+    ├── bot_v2.py     # Current Telegram commands and filter UI
+    ├── config.py     # Environment configuration
+    ├── db.py         # SQLite storage and migrations
+    ├── funda.py      # Dynamic Funda search client
+    ├── main.py       # Legacy monitor implementation
+    ├── notifier.py   # Telegram notifications
+    └── runner.py     # Current monitor + Telegram application
 ```
 
 ## Notes
 
-- This project is intentionally limited to **Funda** and **koop** listings.
-- Funda's internal `_msearch` endpoint is undocumented and may change without notice.
-- Do not commit `.env` to Git; it contains your Telegram bot token and potentially private Funda request data.
+- The project is intentionally limited to **Funda** and **koop** listings.
+- Funda has no public developer API; the current implementation uses the app-facing JSON endpoints documented by the open-source `pyfunda` project. citeturn0search2turn2view0
+- Funda can change these undocumented endpoints at any time.
+- Never commit `.env`; it contains your Telegram bot token.
