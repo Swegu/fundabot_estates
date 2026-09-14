@@ -5,14 +5,22 @@ import requests
 logger = logging.getLogger("notifier")
 
 
-def send(cfg, listing: dict, chat_id=None) -> None:
-    sqm = f"{listing['sqm']} m²" if listing["sqm"] != -1 else "m² unknown"
-    text = (
-        f"🏠 New Funda listing\n"
-        f"{listing['address']}, {listing['city']}\n"
-        f"€{listing['price']:,} — {sqm}\n"
-        f"{listing['url']}"
-    ).replace(",", ".")
+MESSAGES = {
+    "en": "🏠 New Funda listing\n{address}, {city}\n€{price} — {sqm}\n{url}",
+    "nl": "🏠 Nieuwe Funda woning\n{address}, {city}\n€{price} — {sqm}\n{url}",
+}
+
+
+def send(cfg, listing: dict, chat_id=None, language="en") -> None:
+    language = language if language in MESSAGES else "en"
+    sqm = f"{listing['sqm']} m²" if listing["sqm"] != -1 else ("m² onbekend" if language == "nl" else "m² unknown")
+    text = MESSAGES[language].format(
+        address=listing["address"],
+        city=listing["city"],
+        price=f"{listing['price']:,}".replace(",", "."),
+        sqm=sqm,
+        url=listing["url"],
+    )
 
     target = chat_id or getattr(cfg, "TELEGRAM_CHAT_ID", None)
     if not target:
