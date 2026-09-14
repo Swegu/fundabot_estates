@@ -14,6 +14,7 @@ def monitor(cfg):
     first_run = not db.is_seeded(cfg.DB_PATH)
     while True:
         searches = db.get_active_searches(cfg.DB_PATH)
+        searches = [s for s in searches if s.get("language") in ("nl", "en")]
         if not searches:
             logger.info("No active Telegram searches")
         for search in searches:
@@ -27,7 +28,7 @@ def monitor(cfg):
                     if db.is_new(cfg.DB_PATH, listing["url"]):
                         db.mark_seen(cfg.DB_PATH, listing)
                     if not first_run or cfg.NOTIFY_ON_FIRST_RUN:
-                        notifier.send(cfg, listing, chat_id=search["chat_id"])
+                        notifier.send(cfg, listing, chat_id=search["chat_id"], language=search["language"])
             except Exception:
                 logger.exception("Search failed for chat %s", search["chat_id"])
         first_run = False
