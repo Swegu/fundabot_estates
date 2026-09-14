@@ -14,7 +14,7 @@ def send(cfg, listing: dict, chat_id=None) -> None:
         f"{listing['url']}"
     ).replace(",", ".")
 
-    target = chat_id or cfg.TELEGRAM_CHAT_ID
+    target = chat_id or getattr(cfg, "TELEGRAM_CHAT_ID", None)
     if not target:
         logger.warning("No Telegram chat ID configured; skipping notification")
         return
