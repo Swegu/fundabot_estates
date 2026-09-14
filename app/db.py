@@ -8,7 +8,7 @@ SEARCH_COLUMNS = {
     "min_rooms": "INTEGER NOT NULL DEFAULT 0", "max_rooms": "INTEGER NOT NULL DEFAULT 0",
     "min_bedrooms": "INTEGER NOT NULL DEFAULT 0", "max_bedrooms": "INTEGER NOT NULL DEFAULT 0",
     "min_year": "INTEGER NOT NULL DEFAULT 0", "max_year": "INTEGER NOT NULL DEFAULT 0",
-    "radius_km": "INTEGER NOT NULL DEFAULT 0", "cities": "TEXT NOT NULL DEFAULT '',",
+    "radius_km": "INTEGER NOT NULL DEFAULT 0", "cities": "TEXT NOT NULL DEFAULT ''",
     "object_types": "TEXT NOT NULL DEFAULT ''", "energy_labels": "TEXT NOT NULL DEFAULT ''",
     "active": "INTEGER NOT NULL DEFAULT 1", "updated_at": "TEXT NOT NULL DEFAULT ''",
 }
