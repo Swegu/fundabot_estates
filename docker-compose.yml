@@ -1,0 +1,8 @@
+services:
+  funda-koop-bot:
+    build: .
+    container_name: funda-koop-bot
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data
