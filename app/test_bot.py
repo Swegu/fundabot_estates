@@ -1,13 +1,25 @@
+import asyncio
+
 from telegram import Update
 from telegram.ext import CommandHandler, ContextTypes
 
-from app import db, notifier
+from app import funda
+from app import db
 from app.config import Config
-from app.test_data import TEST_LISTINGS, listing_for_notification, matches_search
 
 
 def _language(search):
     return search.get("language") if search.get("language") in ("nl", "en") else "en"
+
+
+def _format_listing(listing, language):
+    sqm = f"{listing['sqm']} m²" if listing["sqm"] != -1 else ("m² onbekend" if language == "nl" else "m² unknown")
+    price = f"€{listing['price']:,}".replace(",", ".")
+    return (
+        f"🏠 {listing['address']}, {listing['city']}\n"
+        f"💰 {price} | 📐 {sqm}\n"
+        f"🔗 {listing['url']}"
+    )
 
 
 async def test_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -18,41 +30,28 @@ async def test_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
 
     language = _language(search)
-    matched = [item for item in TEST_LISTINGS if matches_search(item, search)]
-    new_items = []
-    already_seen = []
-
-    for item in matched:
-        listing = listing_for_notification(item)
-        if not db.is_new_for_search(Config.DB_PATH, chat_id, listing["url"]):
-            already_seen.append(item["id"])
-            continue
-        new_items.append(item["id"])
-        db.mark_search_seen(Config.DB_PATH, chat_id, listing["url"])
-        if db.is_new(Config.DB_PATH, listing["url"]):
-            db.mark_seen(Config.DB_PATH, listing)
-        notifier.send(cfg=Config(), listing=listing, chat_id=chat_id, language=language)
-
-    unmatched = [item["id"] for item in TEST_LISTINGS if not matches_search(item, search)]
+    try:
+        listings = await asyncio.to_thread(
+            funda.search,
+            search,
+            Config().MAX_SEARCH_PAGES,
+        )
+    except Exception as exc:
+        if language == "nl":
+            await update.message.reply_text(f"❌ Funda-test mislukt:\n{exc}")
+        else:
+            await update.message.reply_text(f"❌ Funda test failed:\n{exc}")
+        return
 
     if language == "nl":
-        text = (
-            "🧪 Test voltooid\n\n"
-            f"Matches: {', '.join(new_items) if new_items else 'geen nieuwe'}\n"
-            f"Al gezien: {', '.join(already_seen) if already_seen else 'geen'}\n"
-            f"Gefilterd: {', '.join(unmatched) if unmatched else 'geen'}\n\n"
-            "Voer /test opnieuw uit om de duplicate-beveiliging te testen."
-        )
+        header = f"🧪 Funda-test\n\n{len(listings)} woningen gevonden met je huidige filters."
     else:
-        text = (
-            "🧪 Test completed\n\n"
-            f"Matches: {', '.join(new_items) if new_items else 'none new'}\n"
-            f"Already seen: {', '.join(already_seen) if already_seen else 'none'}\n"
-            f"Filtered out: {', '.join(unmatched) if unmatched else 'none'}\n\n"
-            "Run /test again to test duplicate protection."
-        )
+        header = f"🧪 Funda test\n\n{len(listings)} listings found with your current filters."
 
-    await update.message.reply_text(text)
+    await update.message.reply_text(header)
+
+    for listing in listings:
+        await update.message.reply_text(_format_listing(listing, language), disable_web_page_preview=False)
 
 
 def register(app) -> None:
