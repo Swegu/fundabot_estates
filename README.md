@@ -4,7 +4,7 @@ A Funda-only property monitoring bot for Telegram. It searches **Funda koop (buy
 
 The bot runs as one Docker container with SQLite. Search settings are stored in SQLite and are controlled from Telegram, so you can change filters without rebuilding or restarting the container.
 
-The search client uses Funda's app-facing JSON API through `pyfunda`; supported filters include location, price, living area, rooms, bedrooms, property type, energy label, construction year and radius. Funda does not provide a public developer API, so this integration relies on undocumented app-facing endpoints. citeturn0search2turn2view0
+The search client uses Funda's app-facing JSON API through `pyfunda`; supported filters include location, price, living area, rooms, bedrooms, property type, energy label, construction year and radius. Funda does not provide a public developer API, so this integration relies on undocumented app-facing endpoints. 
 
 ## 1. What you need
 
