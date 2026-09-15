@@ -24,13 +24,24 @@ def send(cfg, listing: dict, chat_id=None, language="en") -> None:
 
     target = chat_id or getattr(cfg, "TELEGRAM_CHAT_ID", None)
     if not target:
-        logger.warning("No Telegram chat ID configured; skipping notification")
-        return
+        raise RuntimeError("No Telegram chat ID configured")
 
-    resp = requests.post(
+    response = requests.post(
         f"https://api.telegram.org/bot{cfg.TELEGRAM_BOT_TOKEN}/sendMessage",
-        json={"chat_id": target, "text": text, "disable_web_page_preview": False},
+        json={
+            "chat_id": target,
+            "text": text,
+            "disable_web_page_preview": False,
+        },
         timeout=15,
     )
-    if not resp.ok:
-        logger.error("Telegram send failed (%s): %s", resp.status_code, resp.text)
+    if not response.ok:
+        response.raise_for_status()
+
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise RuntimeError("Telegram returned invalid JSON") from exc
+
+    if not payload.get("ok"):
+        raise RuntimeError(f"Telegram rejected message: {payload.get('description', 'unknown error')}")
