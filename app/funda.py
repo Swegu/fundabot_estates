@@ -6,17 +6,30 @@ from funda import Funda
 
 logger = logging.getLogger("funda")
 
-# Keep only pyfunda's tls_client transports. This removes both curl_cffi
-# transports and JA3 transports, avoiding the HTTP/2 curl reset path seen in
-# Docker (curl error 92 / INTERNAL_ERROR).
-_TLS_CLIENT_FINGERPRINTS = tuple(
+# Funda's curl-based browser impersonation is useful for Akamai, but libcurl's
+# default HTTP/2 path is the source of the stream-reset error seen by the bot.
+# Keep only curl impersonation fingerprints and force their requests to HTTP/1.1.
+_CURL_FINGERPRINTS = tuple(
     fingerprint
     for fingerprint in FINGERPRINT_POOL
-    if fingerprint.kind == "tls_client"
+    if fingerprint.kind == "curl_impersonate"
 )
 
-funda_transport.FINGERPRINT_POOL = _TLS_CLIENT_FINGERPRINTS
+funda_transport.FINGERPRINT_POOL = _CURL_FINGERPRINTS
 funda_transport._FundaTransport._cached_fingerprint_index = None
+
+
+_ORIGINAL_SENDER = funda_transport._FundaTransport._sender
+
+
+def _sender_http1(self, method, fingerprint, *, profile):
+    send, kwargs = _ORIGINAL_SENDER(self, method, fingerprint, profile=profile)
+    if fingerprint.kind == "curl_impersonate":
+        kwargs["http_version"] = "v1"
+    return send, kwargs
+
+
+funda_transport._FundaTransport._sender = _sender_http1
 
 
 def _clean_listing(item) -> dict:
@@ -60,10 +73,9 @@ def search(search: dict, max_pages: int = 3) -> list[dict]:
 
     filters = {key: value for key, value in filters.items() if value is not None}
     logger.info(
-        "Funda search: locations=%s filters=%s transport_fingerprints=%d",
+        "Funda search: locations=%s filters=%s transport=curl_impersonate-http1",
         locations,
         filters,
-        len(_TLS_CLIENT_FINGERPRINTS),
     )
 
     results = []
