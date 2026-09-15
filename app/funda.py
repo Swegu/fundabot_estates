@@ -1,14 +1,16 @@
 import logging
 
+from curl_cffi import requests as curl_requests
 import funda._transport as funda_transport
 from funda.constants import FINGERPRINT_POOL
 from funda import Funda
 
 logger = logging.getLogger("funda")
 
-# Funda's curl-based browser impersonation is useful for Akamai, but libcurl's
-# default HTTP/2 path is the source of the stream-reset error seen by the bot.
-# Keep only curl impersonation fingerprints and force their requests to HTTP/1.1.
+# Keep curl impersonation for the Funda web-search fallback because Funda's
+# internal search API currently returns 401 without a search token. Force both
+# transport requests and the separate web_session used by pyfunda's fallback
+# to HTTP/1.1. The latter was the path producing curl error 92 in the logs.
 _CURL_FINGERPRINTS = tuple(
     fingerprint
     for fingerprint in FINGERPRINT_POOL
@@ -30,6 +32,27 @@ def _sender_http1(self, method, fingerprint, *, profile):
 
 
 funda_transport._FundaTransport._sender = _sender_http1
+
+
+class _Http1Session(curl_requests.Session):
+    def request(self, method, url, **kwargs):
+        kwargs.setdefault("http_version", "v1")
+        return super().request(method, url, **kwargs)
+
+
+def _web_session_http1(self):
+    if self._web_session is None:
+        self._web_session = _Http1Session(impersonate="chrome124")
+        self._web_session.headers.update(
+            {
+                "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "accept-language": "nl-NL,nl;q=0.9,en;q=0.8",
+            }
+        )
+    return self._web_session
+
+
+Funda.web_session = property(_web_session_http1)
 
 
 def _clean_listing(item) -> dict:
