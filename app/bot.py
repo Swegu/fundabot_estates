@@ -17,17 +17,18 @@ TEXT = {
         "filters_intro": "Configure your Funda search below. You can use the buttons or commands.",
         "location": "Location", "price": "Price", "area": "Living area", "rooms": "Rooms",
         "bedrooms": "Bedrooms", "year": "Construction year", "type": "Property type",
-        "energy": "Energy label", "radius": "Radius", "language": "Language",
+        "energy": "Energy label", "radius": "Radius", "publication": "Posted within", "language": "Language",
         "start_monitoring": "Start monitoring", "stop_monitoring": "Stop monitoring",
         "filters": "My filters", "clear": "Clear filters", "all_locations": "all locations",
         "all_types": "all property types", "all_labels": "all labels", "no_limit": "no limit",
-        "monitoring": "Monitoring", "on": "on", "off": "off", "none": "none",
+        "all_posted": "any age", "monitoring": "Monitoring", "on": "on", "off": "off", "none": "none",
         "back": "Back", "save": "Save", "cancel": "Cancel", "change_language": "Change language",
         "enter_range": "Enter MIN MAX. Example: {example}",
         "enter_location": "Enter one or more cities separated with +. Example: Rotterdam+Utrecht",
         "enter_type": "Enter property types separated with +. Example: house+apartment",
         "enter_energy": "Enter energy labels separated with +. Example: A+B+C",
         "enter_radius": "Enter radius in km: 0, 1, 2, 5, 10, 15, 30 or 50.",
+        "enter_publication": "Choose posted within: 0 (any age), 1 (today), 3, 5, 10 or 30 days.",
         "invalid": "That value is not valid. Please try again.",
         "range_usage": "Use /{label} MIN MAX",
         "saved": "Filter updated.",
@@ -45,17 +46,18 @@ TEXT = {
         "filters_intro": "Stel hieronder je Funda-zoekopdracht in. Je kunt de knoppen of commando's gebruiken.",
         "location": "Locatie", "price": "Prijs", "area": "Woonoppervlak", "rooms": "Kamers",
         "bedrooms": "Slaapkamers", "year": "Bouwjaar", "type": "Woningtype",
-        "energy": "Energielabel", "radius": "Straal", "language": "Taal",
+        "energy": "Energielabel", "radius": "Straal", "publication": "Aangeboden sinds", "language": "Taal",
         "start_monitoring": "Monitoring starten", "stop_monitoring": "Monitoring stoppen",
         "filters": "Filters wissen", "clear": "Filters wissen", "all_locations": "alle locaties",
         "all_types": "alle woningtypen", "all_labels": "alle labels", "no_limit": "geen limiet",
-        "monitoring": "Monitoring", "on": "aan", "off": "uit", "none": "geen",
+        "all_posted": "elke leeftijd", "monitoring": "Monitoring", "on": "aan", "off": "uit", "none": "geen",
         "back": "Terug", "save": "Opslaan", "cancel": "Annuleren", "change_language": "Taal wijzigen",
         "enter_range": "Voer MIN MAX in. Bijvoorbeeld: {example}",
         "enter_location": "Voer één of meer steden in, gescheiden met +. Bijvoorbeeld: Rotterdam+Utrecht",
         "enter_type": "Voer woningtypen in, gescheiden met +. Bijvoorbeeld: house+apartment",
         "enter_energy": "Voer energielabels in, gescheiden met +. Bijvoorbeeld: A+B+C",
         "enter_radius": "Voer straal in km in: 0, 1, 2, 5, 10, 15, 30 of 50.",
+        "enter_publication": "Kies aangeboden sinds: 0 (alle), 1 (vandaag), 3, 5, 10 of 30 dagen.",
         "invalid": "Deze waarde is niet geldig. Probeer opnieuw.",
         "range_usage": "Gebruik /{label} MIN MAX",
         "saved": "Filter bijgewerkt.",
@@ -74,8 +76,8 @@ def default_search(chat_id, language=""):
         "chat_id": str(chat_id), "language": language,
         "min_price": 0, "max_price": 0, "min_sqm": 0, "max_sqm": 0,
         "min_rooms": 0, "max_rooms": 0, "min_bedrooms": 0, "max_bedrooms": 0,
-        "min_year": 0, "max_year": 0, "radius_km": 0, "cities": [], "object_types": [],
-        "energy_labels": [], "active": False,
+        "min_year": 0, "max_year": 0, "radius_km": 0, "publication_days": 0,
+        "cities": [], "object_types": [], "energy_labels": [], "active": False,
     }
 
 
@@ -105,8 +107,9 @@ def main_keyboard(s):
         [InlineKeyboardButton(f"📐 {t(s, 'area')}", callback_data="edit_sqm"), InlineKeyboardButton(f"🚪 {t(s, 'rooms')}", callback_data="edit_rooms")],
         [InlineKeyboardButton(f"🛏 {t(s, 'bedrooms')}", callback_data="edit_bedrooms"), InlineKeyboardButton(f"🏗 {t(s, 'year')}", callback_data="edit_year")],
         [InlineKeyboardButton(f"🏡 {t(s, 'type')}", callback_data="edit_type"), InlineKeyboardButton(f"⚡ {t(s, 'energy')}", callback_data="edit_energy")],
-        [InlineKeyboardButton(f"📏 {t(s, 'radius')}", callback_data="edit_radius"), InlineKeyboardButton(f"🧹 {t(s, 'clear')}", callback_data="clear")],
-        [InlineKeyboardButton(f"⚙️ {t(s, 'filters')}", callback_data="show_filters"), InlineKeyboardButton(f"🌐 {t(s, 'change_language')}", callback_data="choose_language")],
+        [InlineKeyboardButton(f"📏 {t(s, 'radius')}", callback_data="edit_radius"), InlineKeyboardButton(f"🕒 {t(s, 'publication')}", callback_data="edit_publication")],
+        [InlineKeyboardButton(f"🧹 {t(s, 'clear')}", callback_data="clear"), InlineKeyboardButton(f"⚙️ {t(s, 'filters')}", callback_data="show_filters")],
+        [InlineKeyboardButton(f"🌐 {t(s, 'change_language')}", callback_data="choose_language")],
     ]
     buttons.append([
         InlineKeyboardButton(
@@ -121,6 +124,11 @@ def fmt(v, suffix="", language="en"):
     if not v:
         return TEXT[language]["none"]
     return f"{v}{suffix}"
+
+
+def publication_label(value, language):
+    labels = {0: TEXT[language]["all_posted"], 1: "today" if language == "en" else "vandaag", 3: "3 days" if language == "en" else "3 dagen", 5: "5 days" if language == "en" else "5 dagen", 10: "10 days" if language == "en" else "10 dagen", 30: "30 days" if language == "en" else "30 dagen"}
+    return labels.get(int(value or 0), TEXT[language]["none"])
 
 
 def summary(s):
@@ -140,6 +148,7 @@ def summary(s):
         f"🏗 {TEXT[language]['year']}: {fmt(s['min_year'], '', language)} – {fmt(s['max_year'], '', language)}\n"
         f"🏡 {TEXT[language]['type']}: {types}\n"
         f"⚡ {TEXT[language]['energy']}: {labels}\n"
+        f"🕒 {TEXT[language]['publication']}: {publication_label(s.get('publication_days'), language)}\n"
         f"▶️ {TEXT[language]['monitoring']}: {TEXT[language]['on'] if s['active'] else TEXT[language]['off']}"
     )
 
@@ -175,7 +184,7 @@ async def help_command(update, context):
     s = require_language(update)
     if not s:
         await show_language(update.message); return
-    await update.message.reply_text(t(s, "help") + "\n\n/city Rotterdam+Utrecht\n/price 300000 500000\n/sqm 80 150\n/rooms 3 6\n/bedrooms 2 4\n/year 1990 2026\n/type house+apartment\n/energy A+B+C\n/radius 10\n/clear\n/on\n/off\n/link", parse_mode="Markdown")
+    await update.message.reply_text(t(s, "help") + "\n\n/city Rotterdam+Utrecht\n/price 300000 500000\n/sqm 80 150\n/rooms 3 6\n/bedrooms 2 4\n/year 1990 2026\n/type house+apartment\n/energy A+B+C\n/radius 10\n/posted 3\n/clear\n/on\n/off\n/link", parse_mode="Markdown")
 
 
 def parse_range(args, label, s):
@@ -244,6 +253,20 @@ async def radius(update, context):
     except (ValueError, IndexError):
         await update.message.reply_text(t(s, "invalid")); return
     s["radius_km"] = value
+    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
+
+
+async def posted(update, context):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
+    try:
+        value = int(context.args[0])
+        if value not in (0, 1, 3, 5, 10, 30): raise ValueError
+    except (ValueError, IndexError):
+        await update.message.reply_text(t(s, "invalid")); return
+    s["publication_days"] = value
     db.save_search(Config.DB_PATH, update.effective_chat.id, s)
     await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
 
@@ -350,6 +373,10 @@ def build_funda_link(search: dict) -> str:
     if construction_period:
         params.append(("construction_period", _funda_json_array([construction_period])))
 
+    publication_days = int(search.get("publication_days") or 0)
+    if publication_days in (1, 3, 5, 10, 30):
+        params.append(("publication_date", str(publication_days)))
+
     query = urlencode(params)
     return "https://www.funda.nl/zoeken/koop" + (f"?{query}" if query else "")
 
@@ -382,6 +409,7 @@ def pending_prompt(s, action):
         "type": TEXT[language]["enter_type"],
         "energy": TEXT[language]["enter_energy"],
         "radius": TEXT[language]["enter_radius"],
+        "publication": TEXT[language]["enter_publication"],
     }
     return prompts[action]
 
@@ -427,11 +455,24 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     action_map = {
         "edit_city": "city", "edit_price": "price", "edit_sqm": "sqm", "edit_rooms": "rooms",
-        "edit_bedrooms": "bedrooms", "edit_year": "year", "edit_type": "type", "edit_energy": "energy", "edit_radius": "radius",
+        "edit_bedrooms": "bedrooms", "edit_year": "year", "edit_type": "type", "edit_energy": "energy",
+        "edit_radius": "radius", "edit_publication": "publication",
     }
     action = action_map.get(q.data)
     if action:
         context.user_data["pending_filter"] = action
+        if action == "publication":
+            language = lang(s) or "en"
+            keyboard = InlineKeyboardMarkup([
+                [InlineKeyboardButton("Any age" if language == "en" else "Alle", callback_data="publication_0")],
+                [InlineKeyboardButton("Today" if language == "en" else "Vandaag", callback_data="publication_1")],
+                [InlineKeyboardButton("3 days" if language == "en" else "3 dagen", callback_data="publication_3")],
+                [InlineKeyboardButton("5 days" if language == "en" else "5 dagen", callback_data="publication_5")],
+                [InlineKeyboardButton("10 days" if language == "en" else "10 dagen", callback_data="publication_10")],
+                [InlineKeyboardButton("30 days" if language == "en" else "30 dagen", callback_data="publication_30")],
+            ])
+            await q.message.reply_text(t(s, "enter_publication"), reply_markup=keyboard)
+            return
         await q.message.reply_text(pending_prompt(s, action))
 
 
@@ -457,6 +498,10 @@ async def text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
             radius_value = int(value)
             if radius_value not in (0, 1, 2, 5, 10, 15, 30, 50): raise ValueError
             s["radius_km"] = radius_value
+        elif action == "publication":
+            publication_value = int(value)
+            if publication_value not in (0, 1, 3, 5, 10, 30): raise ValueError
+            s["publication_days"] = publication_value
         else:
             parts = value.replace(",", " ").split()
             a, b = parse_range(parts, action, s)
@@ -481,7 +526,7 @@ def build_application(cfg):
         "start": start, "help": help_command, "filters": filters_command, "status": filters_command,
         "language": language_command, "price": price, "sqm": sqm, "rooms": rooms, "bedrooms": bedrooms,
         "year": year, "city": city, "type": type_command, "energy": energy, "radius": radius,
-        "clear": clear, "on": on, "off": off, "link": link,
+        "posted": posted, "clear": clear, "on": on, "off": off, "link": link,
     }
     for command, handler in handlers.items():
         app.add_handler(CommandHandler(command, handler))
