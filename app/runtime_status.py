@@ -1,7 +1,6 @@
-import threading
-from datetime import datetime, timezone
+from threading import Lock
 
-_lock = threading.Lock()
+_lock = Lock()
 _states = {}
 
 
@@ -16,28 +15,19 @@ def _state(chat_id):
     })
 
 
-def mark_success(chat_id, next_run, result_count):
+def update(chat_id, **values):
     with _lock:
-        state = _state(chat_id)
-        state.update({
-            "funda_ok": True,
-            "last_success": datetime.now(timezone.utc),
-            "next_run": next_run,
-            "last_error": None,
-            "failures": 0,
-            "result_count": result_count,
-        })
+        _state(chat_id).update(values)
+
+
+def mark_success(chat_id, next_run, result_count):
+    from datetime import datetime, timezone
+    update(chat_id, funda_ok=True, last_success=datetime.now(timezone.utc), next_run=next_run,
+           last_error=None, failures=0, result_count=result_count)
 
 
 def mark_failure(chat_id, next_run, error, failures):
-    with _lock:
-        state = _state(chat_id)
-        state.update({
-            "funda_ok": False,
-            "next_run": next_run,
-            "last_error": str(error),
-            "failures": failures,
-        })
+    update(chat_id, funda_ok=False, next_run=next_run, last_error=str(error), failures=failures)
 
 
 def get(chat_id):
