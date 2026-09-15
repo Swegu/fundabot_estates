@@ -11,6 +11,7 @@ SEARCH_COLUMNS = {
     "min_year": "INTEGER NOT NULL DEFAULT 0", "max_year": "INTEGER NOT NULL DEFAULT 0",
     "radius_km": "INTEGER NOT NULL DEFAULT 0", "cities": "TEXT NOT NULL DEFAULT ''",
     "object_types": "TEXT NOT NULL DEFAULT ''", "energy_labels": "TEXT NOT NULL DEFAULT ''",
+    "publication_days": "INTEGER NOT NULL DEFAULT 0",
     "active": "INTEGER NOT NULL DEFAULT 1", "updated_at": "TEXT NOT NULL DEFAULT ''",
 }
 
@@ -66,7 +67,7 @@ def get_search(db_path: str, chat_id: str):
     with _connect(db_path) as con:
         row = con.execute("""SELECT chat_id, language, min_price, max_price, min_sqm, max_sqm,
             min_rooms, max_rooms, min_bedrooms, max_bedrooms, min_year, max_year,
-            radius_km, cities, object_types, energy_labels, active
+            radius_km, cities, object_types, energy_labels, publication_days, active
             FROM searches WHERE chat_id = ?""", (str(chat_id),)).fetchone()
     return _row_to_search(row) if row else None
 
@@ -78,24 +79,24 @@ def save_search(db_path: str, chat_id: str, search: dict) -> None:
               search.get("min_bedrooms", 0), search.get("max_bedrooms", 0), search.get("min_year", 0),
               search.get("max_year", 0), search.get("radius_km", 0), ",".join(_clean(search.get("cities", []))),
               ",".join(_clean(search.get("object_types", []))), ",".join(_clean(search.get("energy_labels", []))),
-              int(bool(search.get("active", True))), now)
+              int(search.get("publication_days", 0) or 0), int(bool(search.get("active", True))), now)
     with _connect(db_path) as con:
         con.execute("""INSERT INTO searches
             (chat_id,language,min_price,max_price,min_sqm,max_sqm,min_rooms,max_rooms,min_bedrooms,max_bedrooms,
-             min_year,max_year,radius_km,cities,object_types,energy_labels,active,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             min_year,max_year,radius_km,cities,object_types,energy_labels,publication_days,active,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(chat_id) DO UPDATE SET
              language=excluded.language,min_price=excluded.min_price,max_price=excluded.max_price,
              min_sqm=excluded.min_sqm,max_sqm=excluded.max_sqm,min_rooms=excluded.min_rooms,max_rooms=excluded.max_rooms,
              min_bedrooms=excluded.min_bedrooms,max_bedrooms=excluded.max_bedrooms,min_year=excluded.min_year,max_year=excluded.max_year,
              radius_km=excluded.radius_km,cities=excluded.cities,object_types=excluded.object_types,
-             energy_labels=excluded.energy_labels,active=excluded.active,updated_at=excluded.updated_at""", values)
+             energy_labels=excluded.energy_labels,publication_days=excluded.publication_days,active=excluded.active,updated_at=excluded.updated_at""", values)
 
 
 def get_active_searches(db_path: str) -> list[dict]:
     with _connect(db_path) as con:
         rows = con.execute("""SELECT chat_id,language,min_price,max_price,min_sqm,max_sqm,min_rooms,max_rooms,
-            min_bedrooms,max_bedrooms,min_year,max_year,radius_km,cities,object_types,energy_labels,active
+            min_bedrooms,max_bedrooms,min_year,max_year,radius_km,cities,object_types,energy_labels,publication_days,active
             FROM searches WHERE active=1""").fetchall()
     return [_row_to_search(row) for row in rows]
 
@@ -104,7 +105,7 @@ def _row_to_search(row):
     return {"chat_id": row[0], "language": row[1], "min_price": row[2], "max_price": row[3], "min_sqm": row[4], "max_sqm": row[5],
             "min_rooms": row[6], "max_rooms": row[7], "min_bedrooms": row[8], "max_bedrooms": row[9],
             "min_year": row[10], "max_year": row[11], "radius_km": row[12], "cities": _split(row[13]),
-            "object_types": _split(row[14]), "energy_labels": _split(row[15]), "active": bool(row[16])}
+            "object_types": _split(row[14]), "energy_labels": _split(row[15]), "publication_days": row[16], "active": bool(row[17])}
 
 
 def _split(value):
