@@ -39,6 +39,11 @@ def is_seeded(db_path: str) -> bool:
         return con.execute("SELECT 1 FROM seen_listings LIMIT 1").fetchone() is not None
 
 
+def is_search_seeded(db_path: str, chat_id: str) -> bool:
+    with _connect(db_path) as con:
+        return con.execute("SELECT 1 FROM search_seen WHERE chat_id = ? LIMIT 1", (str(chat_id),)).fetchone() is not None
+
+
 def is_new(db_path: str, url: str) -> bool:
     with _connect(db_path) as con:
         return con.execute("SELECT 1 FROM seen_listings WHERE url = ?", (url,)).fetchone() is None

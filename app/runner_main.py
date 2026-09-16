@@ -1,12 +1,8 @@
-import json
 import logging
-import re
 import threading
 import time
-import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
 
 from app import db, funda, notifier, runtime_status, status_notifier
 import app.bot as bot_module
@@ -17,85 +13,8 @@ from app.test_bot import register as register_test_handler
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger("runner")
 
-
-def _funda_city_slug(value: str) -> str:
-    """Convert a user-entered city name into Funda's URL slug form."""
-    value = unicodedata.normalize("NFKD", str(value or ""))
-    value = value.encode("ascii", "ignore").decode("ascii").lower().strip()
-    return re.sub(r"[^a-z0-9]+", "-", value).strip("-")
-
-
-def _range_value(minimum, maximum) -> str | None:
-    if not minimum and not maximum:
-        return None
-    low = str(minimum) if minimum else ""
-    high = str(maximum) if maximum else ""
-    return f"{low}-{high}"
-
-
-def _funda_json_array(values) -> str:
-    return json.dumps(list(values), separators=(",", ":"))
-
-
-def _fixed_funda_link(search: dict) -> str:
-    """Build the Funda URL using the current website query format."""
-    params: list[tuple[str, str]] = []
-    cities = [_funda_city_slug(city) for city in (search.get("cities") or []) if str(city).strip()]
-    radius_km = int(search.get("radius_km") or 0)
-
-    if cities:
-        if radius_km and len(cities) != 1:
-            raise ValueError("Funda radius search requires exactly one location")
-        params.append(("selected_area", "+".join(cities)))
-        if radius_km:
-            params.append(("radius_search", str(radius_km)))
-
-    for key, minimum_key, maximum_key in (
-        ("price", "min_price", "max_price"),
-        ("floor_area", "min_sqm", "max_sqm"),
-        ("rooms", "min_rooms", "max_rooms"),
-        ("bedrooms", "min_bedrooms", "max_bedrooms"),
-    ):
-        value = _range_value(search.get(minimum_key), search.get(maximum_key))
-        if value:
-            params.append((key, value))
-
-    object_types = [str(value).strip().lower() for value in (search.get("object_types") or []) if str(value).strip()]
-    if object_types:
-        params.append(("object_type", object_types[0] if len(object_types) == 1 else _funda_json_array(object_types)))
-
-    energy_labels = [str(value).strip().upper() for value in (search.get("energy_labels") or []) if str(value).strip()]
-    if energy_labels:
-        params.append(("energy_label", energy_labels[0] if len(energy_labels) == 1 else _funda_json_array(energy_labels)))
-
-    construction_period = search.get("construction_period")
-    if construction_period:
-        params.append(("construction_period", str(construction_period)))
-    else:
-        construction_periods = (
-            ("before_1906", 0, 1905), ("1906_to_1930", 1906, 1930), ("1931_to_1944", 1931, 1944),
-            ("1945_to_1959", 1945, 1959), ("1960_to_1970", 1960, 1970), ("1971_to_1980", 1971, 1980),
-            ("1981_to_1990", 1981, 1990), ("1991_to_2000", 1991, 2000), ("2001_to_2010", 2001, 2010),
-            ("2011_to_2020", 2011, 2020), ("after_2020", 2021, 9999),
-        )
-        minimum = int(search.get("min_year") or 0)
-        maximum = int(search.get("max_year") or 0)
-        for period, period_min, period_max in construction_periods:
-            if minimum == period_min and (maximum == period_max or (period == "after_2020" and maximum == 0)):
-                params.append(("construction_period", period))
-                break
-
-    publication_days = int(search.get("publication_days") or 0)
-    if publication_days:
-        params.append(("publication_date", str(publication_days)))
-
-    query = urlencode(params)
-    return "https://www.funda.nl/zoeken/koop" + (f"?{query}" if query else "")
-
-
-# Use the same corrected builder for live monitoring and the Telegram /link command.
-funda.build_funda_link = _fixed_funda_link
-bot_module.build_funda_link = _fixed_funda_link
+# Keep the Telegram /link command and the live monitor on exactly one Funda URL builder.
+bot_module.build_funda_link = funda.build_funda_link
 
 
 @dataclass
@@ -128,8 +47,48 @@ def _format_delay(seconds: int) -> str:
     return f"{minutes // 60} hours"
 
 
+def _send_status(cfg, chat_id, language, event, **kwargs) -> None:
+    try:
+        status_notifier.send(cfg, chat_id, language, event, **kwargs)
+    except Exception as exc:
+        logger.warning("Status notification failed for chat %s: %s", chat_id, exc)
+
+
+def _process_listings(cfg, search: dict, listings: list[dict], chat_seeded: bool) -> None:
+    chat_id = search["chat_id"]
+    language = search["language"]
+
+    for listing in listings:
+        url = listing["url"]
+        if not db.is_new_for_search(cfg.DB_PATH, chat_id, url):
+            continue
+
+        # Seed existing listings on the first successful poll for this chat.
+        # NOTIFY_ON_FIRST_RUN opts into alerts for that initial result set.
+        should_notify = chat_seeded or cfg.NOTIFY_ON_FIRST_RUN
+        notification_ok = True
+
+        if should_notify:
+            try:
+                notifier.send(cfg, listing, chat_id=chat_id, language=language)
+            except Exception as exc:
+                notification_ok = False
+                logger.warning(
+                    "Telegram notification failed for chat %s listing %s: %s",
+                    chat_id,
+                    url,
+                    exc,
+                    exc_info=True,
+                )
+
+        # A failed notification remains unseen and will be retried on the next poll.
+        if notification_ok:
+            db.mark_search_seen(cfg.DB_PATH, chat_id, url)
+            if db.is_new(cfg.DB_PATH, url):
+                db.mark_seen(cfg.DB_PATH, listing)
+
+
 def monitor(cfg):
-    first_run = not db.is_seeded(cfg.DB_PATH)
     states = {}
 
     while True:
@@ -163,19 +122,10 @@ def monitor(cfg):
                 logger.info("Chat %s: Funda search succeeded (%d results)", chat_id, len(listings))
 
                 if recovered:
-                    status_notifier.send(cfg, chat_id, language, "recovered", result_count=len(listings))
+                    _send_status(cfg, chat_id, language, "recovered", result_count=len(listings))
 
-                for listing in listings:
-                    if not db.is_new_for_search(cfg.DB_PATH, chat_id, listing["url"]):
-                        continue
-
-                    should_notify = not first_run or cfg.NOTIFY_ON_FIRST_RUN
-                    if should_notify:
-                        notifier.send(cfg, listing, chat_id=chat_id, language=language)
-
-                    db.mark_search_seen(cfg.DB_PATH, chat_id, listing["url"])
-                    if db.is_new(cfg.DB_PATH, listing["url"]):
-                        db.mark_seen(cfg.DB_PATH, listing)
+                chat_seeded = db.is_search_seeded(cfg.DB_PATH, chat_id)
+                _process_listings(cfg, search, listings, chat_seeded)
 
             except Exception as exc:
                 delay = state.schedule_failure(time.monotonic(), cfg.FUNDA_BACKOFF_BASE_SECONDS, cfg.FUNDA_BACKOFF_MAX_SECONDS)
@@ -185,7 +135,14 @@ def monitor(cfg):
                     "Funda search failed for chat %s (%s). Retrying in %s seconds (failure #%s)",
                     chat_id, exc, delay, state.failures, exc_info=True,
                 )
-                status_notifier.send(cfg, chat_id, language, "search_error", error=str(exc)[:500], delay=_format_delay(delay))
+                _send_status(
+                    cfg,
+                    chat_id,
+                    language,
+                    "search_error",
+                    error=str(exc)[:500],
+                    delay=_format_delay(delay),
+                )
 
             next_wakeup = min(next_wakeup, state.next_run)
 
@@ -193,7 +150,6 @@ def monitor(cfg):
             if chat_id not in active_ids:
                 del states[chat_id]
 
-        first_run = False
         sleep_for = max(1.0, next_wakeup - time.monotonic())
         time.sleep(min(sleep_for, cfg.POLL_INTERVAL_SECONDS))
 
@@ -209,13 +165,13 @@ def main():
         logger.info("Telegram test mode enabled: live Funda polling is disabled; /test is available")
         for search in db.get_active_searches(cfg.DB_PATH):
             if search.get("language") in ("nl", "en"):
-                status_notifier.send(cfg, search["chat_id"], search["language"], "test_mode")
+                _send_status(cfg, search["chat_id"], search["language"], "test_mode")
     else:
         threading.Thread(target=monitor, args=(cfg,), daemon=True, name="funda-monitor").start()
         logger.info("Funda monitor started")
         for search in db.get_active_searches(cfg.DB_PATH):
             if search.get("language") in ("nl", "en"):
-                status_notifier.send(cfg, search["chat_id"], search["language"], "startup")
+                _send_status(cfg, search["chat_id"], search["language"], "startup")
 
     logger.info("Starting Telegram bot")
     app.run_polling()

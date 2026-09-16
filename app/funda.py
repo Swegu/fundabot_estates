@@ -1,10 +1,13 @@
-"""Funda koop search using the public website, while leaving pyfunda untouched."""
+"""Funda koop search using the public website."""
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import time
+import unicodedata
 from html import unescape
 from typing import Iterable
 from urllib.parse import urlencode, urlparse
@@ -16,10 +19,10 @@ logger = logging.getLogger("funda")
 
 BASE_URL = "https://www.funda.nl/zoeken/koop"
 RESULTS_PER_PAGE = 15
-IMPERSONATE = "safari2601"
+IMPERSONATE = os.environ.get("FUNDA_IMPERSONATE", "safari2601")
+TRANSIENT_RETRIES = 2
+TRANSIENT_RETRY_DELAY = 1.5
 
-# Keep these browser-independent headers. curl_cffi's impersonation profile supplies
-# the matching User-Agent, just like the Hestia Funda scraper.
 _HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     "Accept-Language": "nl-NL,nl;q=0.9,en;q=0.8",
@@ -42,12 +45,14 @@ _CONSTRUCTION_PERIODS = (
 )
 
 
+def _funda_city_slug(value: str) -> str:
+    value = unicodedata.normalize("NFKD", str(value or ""))
+    value = value.encode("ascii", "ignore").decode("ascii").lower().strip()
+    return re.sub(r"[^a-z0-9]+", "-", value).strip("-")
+
+
 def _funda_json_array(values: Iterable[str]) -> str:
     return json.dumps(list(values), separators=(",", ":"))
-
-
-def _funda_json_string(value: str) -> str:
-    return json.dumps(value, separators=(",", ":"))
 
 
 def _range_value(minimum, maximum) -> str | None:
@@ -64,31 +69,22 @@ def _construction_period(search: dict) -> str | None:
     if not minimum and not maximum:
         return None
     for period, period_min, period_max in _CONSTRUCTION_PERIODS:
-        if minimum == period_min and maximum == period_max:
-            return period
-        if period == "after_2020" and minimum == period_min and maximum == 0:
+        if minimum == period_min and (maximum == period_max or (period == "after_2020" and maximum == 0)):
             return period
     return None
 
 
 def build_funda_link(search: dict) -> str:
-    """Build a current Funda koop-search URL from the saved filters."""
     params: list[tuple[str, str]] = []
-    cities = [
-        str(city).strip().lower()
-        for city in (search.get("cities") or [])
-        if str(city).strip()
-    ]
+    cities = [_funda_city_slug(city) for city in (search.get("cities") or []) if str(city).strip()]
     radius_km = int(search.get("radius_km") or 0)
 
     if cities:
+        if radius_km and len(cities) != 1:
+            raise ValueError("Funda radius search requires exactly one location")
+        params.append(("selected_area", "+".join(cities)))
         if radius_km:
-            if len(cities) != 1:
-                raise ValueError("Funda radius links require exactly one location")
-            selected_areas = [f"{cities[0]},+{radius_km}km"]
-        else:
-            selected_areas = cities
-        params.append(("selected_area", _funda_json_array(selected_areas)))
+            params.append(("radius_search", str(radius_km)))
 
     for key, minimum_key, maximum_key in (
         ("price", "min_price", "max_price"),
@@ -98,30 +94,26 @@ def build_funda_link(search: dict) -> str:
     ):
         value = _range_value(search.get(minimum_key), search.get(maximum_key))
         if value:
-            params.append((key, _funda_json_string(value)))
+            params.append((key, value))
 
-    object_types = [
-        str(value).strip().lower()
-        for value in (search.get("object_types") or [])
-        if str(value).strip()
-    ]
+    object_types = [str(value).strip().lower() for value in (search.get("object_types") or []) if str(value).strip()]
     if object_types:
-        params.append(("object_type", _funda_json_array(object_types)))
+        params.append(("object_type", object_types[0] if len(object_types) == 1 else _funda_json_array(object_types)))
 
-    energy_labels = [
-        str(value).strip().upper()
-        for value in (search.get("energy_labels") or [])
-        if str(value).strip()
-    ]
+    energy_labels = [str(value).strip().upper() for value in (search.get("energy_labels") or []) if str(value).strip()]
     if energy_labels:
-        params.append(("energy_label", _funda_json_array(energy_labels)))
+        params.append(("energy_label", energy_labels[0] if len(energy_labels) == 1 else _funda_json_array(energy_labels)))
 
-    construction_period = _construction_period(search)
+    construction_period = search.get("construction_period") or _construction_period(search)
     if construction_period:
-        params.append(("construction_period", _funda_json_array([construction_period])))
+        params.append(("construction_period", str(construction_period)))
+
+    publication_days = int(search.get("publication_days") or 0)
+    if publication_days:
+        params.append(("publication_date", str(publication_days)))
 
     query = urlencode(params)
-    return f"{BASE_URL}?{query}" if query else BASE_URL
+    return BASE_URL + (f"?{query}" if query else "")
 
 
 class FundaFetchError(RuntimeError):
@@ -139,52 +131,49 @@ def _looks_blocked(html: str, status_code: int) -> bool:
     )
 
 
+def _prime_session(session, timeout: int) -> None:
+    prime = session.get(
+        "https://www.funda.nl/",
+        headers={"Accept-Language": _HEADERS["Accept-Language"]},
+        timeout=timeout,
+    )
+    if prime.status_code != 200:
+        raise FundaFetchError(f"Got a non-OK status code priming the Funda session: {prime.status_code}")
+
+
+def _fetch_with_session(session, url: str, timeout: int = 30) -> str:
+    last_error = None
+    for attempt in range(1, TRANSIENT_RETRIES + 1):
+        try:
+            response = session.get(url, headers=_HEADERS, timeout=timeout, allow_redirects=True)
+            if response.ok and not _looks_blocked(response.text, response.status_code):
+                logger.info("Funda curl GET %s -> %s (impersonate=%s)", response.url, response.status_code, IMPERSONATE)
+                return response.text
+            if _looks_blocked(response.text, response.status_code):
+                raise FundaFetchError(
+                    f"Funda returned HTTP {response.status_code} or a bot/challenge page for {url}"
+                )
+            last_error = FundaFetchError(f"Funda returned HTTP {response.status_code} for {url}")
+        except FundaFetchError:
+            raise
+        except Exception as exc:
+            last_error = exc
+        if attempt < TRANSIENT_RETRIES:
+            time.sleep(TRANSIENT_RETRY_DELAY * attempt)
+    raise FundaFetchError(f"Funda request failed for {url}: {last_error}") from last_error
+
+
 def _fetch(url: str, timeout: int = 30) -> str:
-    """Fetch Funda with the same browser-impersonation/session-priming approach as Hestia."""
-    headers = _HEADERS.copy()
-
     with requests.Session(impersonate=IMPERSONATE) as session:
-        # Hestia first visits the public Funda site on the SAME session so the
-        # site can establish its browser/session cookies before the real request.
-        prime = session.get(
-            "https://www.funda.nl/",
-            headers={"Accept-Language": headers["Accept-Language"]},
-            timeout=timeout,
-        )
-        if prime.status_code != 200:
-            raise FundaFetchError(
-                f"Got a non-OK status code priming the Funda session: {prime.status_code}"
-            )
-
-        # The impersonation profile supplies the User-Agent. Do not override it
-        # with a separate/stale UA, keeping the TLS and HTTP fingerprints aligned.
-        response = session.get(
-            url,
-            headers=headers,
-            timeout=timeout,
-            allow_redirects=True,
-        )
-
-        if response.ok and not _looks_blocked(response.text, response.status_code):
-            logger.info(
-                "Funda curl GET %s -> %s (impersonate=%s)",
-                response.url,
-                response.status_code,
-                IMPERSONATE,
-            )
-            return response.text
-
-        raise FundaFetchError(
-            f"Funda returned HTTP {response.status_code} or a bot/challenge page for {url}"
-        )
+        _prime_session(session, timeout)
+        return _fetch_with_session(session, url, timeout)
 
 
 def _json_ld_blocks(html: str) -> list[object]:
     soup = BeautifulSoup(html, "html.parser")
     blocks: list[object] = []
     for script in soup.select('script[type="application/ld+json"]'):
-        raw = script.string or script.get_text()
-        raw = unescape(raw).strip()
+        raw = unescape(script.string or script.get_text()).strip()
         if not raw:
             continue
         try:
@@ -195,7 +184,6 @@ def _json_ld_blocks(html: str) -> list[object]:
 
 
 def _result_urls(html: str) -> list[str]:
-    """Extract the 15 result URLs from Funda's result-list JSON-LD."""
     soup = BeautifulSoup(html, "html.parser")
     candidates: list[str] = []
 
@@ -214,38 +202,30 @@ def _result_urls(html: str) -> list[str]:
 
     if not candidates:
         for block in _json_ld_blocks(html):
-            if not isinstance(block, dict):
-                continue
-            if "ItemList" not in block.get("@type", []):
+            if not isinstance(block, dict) or "ItemList" not in block.get("@type", []):
                 continue
             for item in block.get("itemListElement", []):
                 if isinstance(item, dict) and item.get("url"):
                     candidates.append(str(item["url"]))
 
     if not candidates:
-        for match in re.findall(
-            r'href=[\"\']([^\"\']*/detail/koop/[^\"\']+)[\"\']',
-            html,
-            flags=re.I,
-        ):
-            candidates.append(match)
+        candidates.extend(re.findall(r'href=[\"\']([^\"\']*/detail/koop/[^\"\']+)[\"\']', html, flags=re.I))
 
     seen: set[str] = set()
     result: list[str] = []
     for url in candidates:
         if url.startswith("/"):
             url = "https://www.funda.nl" + url
-        if url.startswith("//"):
+        elif url.startswith("//"):
             url = "https:" + url
         parsed = urlparse(url)
         if parsed.netloc not in {"www.funda.nl", "funda.nl"}:
             continue
         clean = url.split("#", 1)[0]
-        if "/detail/koop/" not in clean:
+        if "/detail/koop/" not in clean or clean in seen:
             continue
-        if clean not in seen:
-            seen.add(clean)
-            result.append(clean)
+        seen.add(clean)
+        result.append(clean)
     return result
 
 
@@ -266,8 +246,7 @@ def _money_value(value) -> int:
         value = value.get("price") or value.get("value")
     if isinstance(value, (int, float)):
         return int(value)
-    text = str(value or "")
-    digits = re.sub(r"[^0-9]", "", text)
+    digits = re.sub(r"[^0-9]", "", str(value or ""))
     return int(digits) if digits else 0
 
 
@@ -296,8 +275,7 @@ def _parse_sqm(value: str | None) -> int:
 
 
 def _clean_detail(html: str, url: str) -> dict:
-    blocks = _json_ld_blocks(html)
-    product = _first_product(blocks)
+    product = _first_product(_json_ld_blocks(html))
     if not product:
         raise FundaFetchError(f"No Funda Product JSON-LD found for {url}")
 
@@ -314,18 +292,10 @@ def _clean_detail(html: str, url: str) -> dict:
     if not street or not city or price <= 0:
         raise FundaFetchError(f"Incomplete Funda listing data for {url}")
 
-    return {
-        "address": street,
-        "city": city,
-        "price": price,
-        "sqm": sqm,
-        "url": str(product.get("url") or url),
-    }
+    return {"address": street, "city": city, "price": price, "sqm": sqm, "url": str(product.get("url") or url)}
 
 
 def _extract_page(url: str, html: str) -> list[str]:
-    # Funda can silently discard an invalid selected_area. Refuse to return
-    # nationwide results when a user supplied a location that Funda did not keep.
     parsed = urlparse(url)
     if "selected_area=" in parsed.query:
         soup = BeautifulSoup(html, "html.parser")
@@ -336,15 +306,13 @@ def _extract_page(url: str, html: str) -> list[str]:
                 payload = json.loads(raw)
                 page_url = str(payload.get("url") or "")
                 if "selected_area=" not in page_url:
-                    raise FundaFetchError(
-                        f"Funda dropped selected_area for search URL: {url}"
-                    )
+                    raise FundaFetchError(f"Funda dropped selected_area for search URL: {url}")
             except json.JSONDecodeError:
                 logger.warning("Could not validate Funda result-list metadata for %s", url)
     return _result_urls(html)
 
 
-def _search_one_location(search: dict, location: str, max_pages: int) -> list[dict]:
+def _search_one_location(session, search: dict, location: str, max_pages: int) -> list[dict]:
     local_search = dict(search)
     local_search["cities"] = [location]
     search_url = build_funda_link(local_search)
@@ -359,15 +327,9 @@ def _search_one_location(search: dict, location: str, max_pages: int) -> list[di
             page_url += "&" if "?" in page_url else "?"
             page_url += urlencode({"search_result": page})
 
-        html = _fetch(page_url)
+        html = _fetch_with_session(session, page_url)
         detail_urls = _extract_page(page_url, html)
-        logger.info(
-            "Funda website page=%s location=%s listings=%s",
-            page,
-            location,
-            len(detail_urls),
-        )
-
+        logger.info("Funda website page=%s location=%s listings=%s", page, location, len(detail_urls))
         if not detail_urls:
             break
 
@@ -376,9 +338,8 @@ def _search_one_location(search: dict, location: str, max_pages: int) -> list[di
                 continue
             seen_urls.add(detail_url)
             try:
-                detail_html = _fetch(detail_url)
-                listing = _clean_detail(detail_html, detail_url)
-                results.append(listing)
+                detail_html = _fetch_with_session(session, detail_url)
+                results.append(_clean_detail(detail_html, detail_url))
             except Exception as exc:
                 logger.warning("Skipping Funda listing %s: %s", detail_url, exc)
 
@@ -389,12 +350,7 @@ def _search_one_location(search: dict, location: str, max_pages: int) -> list[di
 
 
 def search(search: dict, max_pages: int = 3) -> list[dict]:
-    """Search live Funda koop pages and return normalized listing dictionaries."""
-    locations = [
-        str(city).strip().lower()
-        for city in (search.get("cities") or [])
-        if str(city).strip()
-    ]
+    locations = [str(city).strip().lower() for city in (search.get("cities") or []) if str(city).strip()]
     if not locations:
         locations = [""]
 
@@ -403,7 +359,7 @@ def search(search: dict, max_pages: int = 3) -> list[dict]:
         raise ValueError("Funda radius search requires exactly one location")
 
     logger.info(
-        "Funda search: locations=%s filters=%s transport=curl-cffi-%s+primed-session",
+        "Funda search: locations=%s filters=%s transport=curl-cffi-%s+single-session",
         locations,
         {key: value for key, value in search.items() if value not in (None, 0, [], "", False)},
         IMPERSONATE,
@@ -411,10 +367,11 @@ def search(search: dict, max_pages: int = 3) -> list[dict]:
 
     all_results: list[dict] = []
     seen_urls: set[str] = set()
-    for location in locations:
-        for listing in _search_one_location(search, location, max_pages):
-            if listing["url"] not in seen_urls:
-                seen_urls.add(listing["url"])
-                all_results.append(listing)
-
+    with requests.Session(impersonate=IMPERSONATE) as session:
+        _prime_session(session, 30)
+        for location in locations:
+            for listing in _search_one_location(session, search, location, max_pages):
+                if listing["url"] not in seen_urls:
+                    seen_urls.add(listing["url"])
+                    all_results.append(listing)
     return all_results
