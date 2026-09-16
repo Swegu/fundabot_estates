@@ -1,11 +1,4 @@
-"""Funda koop search using the public website, while leaving pyfunda untouched.
-
-The rental bot can keep using pyfunda. This module deliberately does not call
-pyfunda's search API because the current Funda mobile-search endpoint can
-return 401 when no search token is supplied, after which pyfunda falls back to
-its own curl_cffi web session. The koop bot instead fetches the public
-funda.nl search pages directly and parses their structured data.
-"""
+"""Funda koop search using the public website, while leaving pyfunda untouched."""
 
 from __future__ import annotations
 
@@ -16,21 +9,18 @@ from html import unescape
 from typing import Iterable
 from urllib.parse import urlencode, urlparse
 
-import requests
 from bs4 import BeautifulSoup
-from curl_cffi import requests as curl_requests
+from curl_cffi import requests
 
 logger = logging.getLogger("funda")
 
 BASE_URL = "https://www.funda.nl/zoeken/koop"
 RESULTS_PER_PAGE = 15
+IMPERSONATE = "safari2601"
 
-_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-)
+# Keep these browser-independent headers. curl_cffi's impersonation profile supplies
+# the matching User-Agent, just like the Hestia Funda scraper.
 _HEADERS = {
-    "User-Agent": _USER_AGENT,
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     "Accept-Language": "nl-NL,nl;q=0.9,en;q=0.8",
     "Cache-Control": "no-cache",
@@ -145,49 +135,48 @@ def _looks_blocked(html: str, status_code: int) -> bool:
         or "access denied" in sample
         or "bm_sc" in sample
         or "bm-verify" in sample
-        or "akamai" in sample and "bot" in sample
+        or ("akamai" in sample and "bot" in sample)
     )
 
 
 def _fetch(url: str, timeout: int = 30) -> str:
-    """Fetch a Funda page, preferring normal HTTP/1.1 and then curl impersonation."""
-    last_error: Exception | None = None
+    """Fetch Funda with the same browser-impersonation/session-priming approach as Hestia."""
+    headers = _HEADERS.copy()
 
-    try:
-        with requests.Session() as session:
-            session.headers.update(_HEADERS)
-            response = session.get(url, timeout=timeout, allow_redirects=True)
-            if response.ok and not _looks_blocked(response.text, response.status_code):
-                logger.info("Funda HTTP GET %s -> %s", response.url, response.status_code)
-                return response.text
-            last_error = FundaFetchError(
-                f"Funda returned {response.status_code} or a bot challenge for {url}"
+    with requests.Session(impersonate=IMPERSONATE) as session:
+        # Hestia first visits the public Funda site on the SAME session so the
+        # site can establish its browser/session cookies before the real request.
+        prime = session.get(
+            "https://www.funda.nl/",
+            headers={"Accept-Language": headers["Accept-Language"]},
+            timeout=timeout,
+        )
+        if prime.status_code != 200:
+            raise FundaFetchError(
+                f"Got a non-OK status code priming the Funda session: {prime.status_code}"
             )
-    except Exception as exc:
-        last_error = exc
 
-    # The existing project already carries curl_cffi because pyfunda depends on
-    # the same stack. Force HTTP/1.1 explicitly; HTTP/2 stream reset (curl 92)
-    # was the failure seen in the old pyfunda fallback path.
-    try:
-        with curl_requests.Session(impersonate="chrome124") as session:
-            session.headers.update(_HEADERS)
-            response = session.get(
-                url,
-                timeout=timeout,
-                allow_redirects=True,
-                http_version="v1",
-            )
-            if response.ok and not _looks_blocked(response.text, response.status_code):
-                logger.info("Funda curl HTTP/1.1 GET %s -> %s", response.url, response.status_code)
-                return response.text
-            last_error = FundaFetchError(
-                f"Funda curl fallback returned {response.status_code} or a bot challenge for {url}"
-            )
-    except Exception as exc:
-        last_error = exc
+        # The impersonation profile supplies the User-Agent. Do not override it
+        # with a separate/stale UA, keeping the TLS and HTTP fingerprints aligned.
+        response = session.get(
+            url,
+            headers=headers,
+            timeout=timeout,
+            allow_redirects=True,
+        )
 
-    raise FundaFetchError(f"Could not fetch Funda page: {url}: {last_error}") from last_error
+        if response.ok and not _looks_blocked(response.text, response.status_code):
+            logger.info(
+                "Funda curl GET %s -> %s (impersonate=%s)",
+                response.url,
+                response.status_code,
+                IMPERSONATE,
+            )
+            return response.text
+
+        raise FundaFetchError(
+            f"Funda returned HTTP {response.status_code} or a bot/challenge page for {url}"
+        )
 
 
 def _json_ld_blocks(html: str) -> list[object]:
@@ -233,9 +222,12 @@ def _result_urls(html: str) -> list[str]:
                 if isinstance(item, dict) and item.get("url"):
                     candidates.append(str(item["url"]))
 
-    # Final fallback: stable detail-page anchor, independent of rotating Tailwind classes.
     if not candidates:
-        for match in re.findall(r'href=[\"\']([^\"\']*/detail/koop/[^\"\']+)[\"\']', html, flags=re.I):
+        for match in re.findall(
+            r'href=[\"\']([^\"\']*/detail/koop/[^\"\']+)[\"\']',
+            html,
+            flags=re.I,
+        ):
             candidates.append(match)
 
     seen: set[str] = set()
@@ -335,8 +327,7 @@ def _extract_page(url: str, html: str) -> list[str]:
     # Funda can silently discard an invalid selected_area. Refuse to return
     # nationwide results when a user supplied a location that Funda did not keep.
     parsed = urlparse(url)
-    query = parsed.query
-    if "selected_area=" in query:
+    if "selected_area=" in parsed.query:
         soup = BeautifulSoup(html, "html.parser")
         metadata = soup.select_one('script[data-hid="result-list-metadata"]')
         if metadata:
@@ -370,7 +361,12 @@ def _search_one_location(search: dict, location: str, max_pages: int) -> list[di
 
         html = _fetch(page_url)
         detail_urls = _extract_page(page_url, html)
-        logger.info("Funda website page=%s location=%s listings=%s", page, location, len(detail_urls))
+        logger.info(
+            "Funda website page=%s location=%s listings=%s",
+            page,
+            location,
+            len(detail_urls),
+        )
 
         if not detail_urls:
             break
@@ -407,9 +403,10 @@ def search(search: dict, max_pages: int = 3) -> list[dict]:
         raise ValueError("Funda radius search requires exactly one location")
 
     logger.info(
-        "Funda search: locations=%s filters=%s transport=public-web-http1",
+        "Funda search: locations=%s filters=%s transport=curl-cffi-%s+primed-session",
         locations,
         {key: value for key, value in search.items() if value not in (None, 0, [], "", False)},
+        IMPERSONATE,
     )
 
     all_results: list[dict] = []
