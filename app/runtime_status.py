@@ -21,13 +21,25 @@ def update(chat_id, **values):
 
 
 def mark_success(chat_id, next_run, result_count):
-    from datetime import datetime, timezone
-    update(chat_id, funda_ok=True, last_success=datetime.now(timezone.utc), next_run=next_run,
-           last_error=None, failures=0, result_count=result_count)
+    update(
+        chat_id,
+        funda_ok=True,
+        last_success=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+        next_run=next_run,
+        last_error=None,
+        failures=0,
+        result_count=result_count,
+    )
 
 
 def mark_failure(chat_id, next_run, error, failures):
-    update(chat_id, funda_ok=False, next_run=next_run, last_error=str(error), failures=failures)
+    update(
+        chat_id,
+        funda_ok=False,
+        next_run=next_run,
+        last_error=str(error),
+        failures=failures,
+    )
 
 
 def get(chat_id):

@@ -7,4 +7,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
-CMD ["python", "-u", "-m", "app.main"]
+CMD ["python", "-u", "-m", "app.runner_main"]
