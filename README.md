@@ -1,5 +1,7 @@
 # Funda Koop Bot
 
+If anybody reads this, keep in mind this is pure AI Slop with 0 development knowledge
+
 A Funda-only property monitoring bot for Telegram. It searches **Funda koop (buy) listings** and sends a Telegram notification when a new matching listing appears.
 
 The bot runs as one Docker container with SQLite. Search settings are stored in SQLite and controlled from Telegram. The interface supports Dutch and English, guided emoji-button configuration, per-chat filters, per-chat seen state, test mode and Funda failure backoff.
