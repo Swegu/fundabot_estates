@@ -1,6 +1,9 @@
 # Funda Koop Bot
 
-If anybody reads this, keep in mind this is pure AI Slop with 0 development knowledge
+# **If anybody ever reads this, keep in mind this project is pure AI Slop with 0 development knowledge. It is made and meant for own use**
+
+
+
 
 A Funda-only property monitoring bot for Telegram. It searches **Funda koop (buy) listings** and sends a Telegram notification when a new matching listing appears.
 
