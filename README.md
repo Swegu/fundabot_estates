@@ -7,7 +7,7 @@
 
 A Funda-only property monitoring bot for Telegram. It searches **Funda koop (buy) listings** and sends a Telegram notification when a new matching listing appears.
 
-The bot runs as one Docker container with SQLite. Search settings are stored in SQLite and controlled from Telegram. The interface supports Dutch and English, guided emoji-button configuration, per-chat filters, per-chat seen state, test mode and Funda failure backoff.
+The bot runs as one Docker container with SQLite. Search settings are stored in SQLite and controlled from Telegram. The interface supports English, guided emoji-button configuration, per-chat filters, per-chat seen state, test mode and Funda failure backoff.
 
 The search client uses Funda's app-facing JSON API through `pyfunda`; supported filters include location, price, living area, rooms, bedrooms, property type, energy label, construction year and radius. Funda does not provide a public developer API, so this integration relies on undocumented app-facing endpoints.
 
@@ -47,12 +47,9 @@ python -u -m app.runner_main
 
 ## Telegram UX
 
-Send `/start`. New chats first choose:
+Send `/start`.
 
-- 🇳🇱 Nederlands
-- 🇬🇧 English
-
-After that, the bot shows an emoji-button interface for location, price, area, rooms, bedrooms, construction year, property type, energy label, radius, monitoring, language and clearing filters.
+After that, the bot shows an button interface for location, price, area, rooms, bedrooms, construction year, property type, energy label, radius, monitoring, language and clearing filters.
 
 The commands remain available for power users:
 
@@ -123,4 +120,3 @@ hestia_estates/
 
 - The project is intentionally limited to **Funda** and **koop** listings.
 - Funda's app-facing endpoints are undocumented and can change.
-- Never commit `.env`; it contains your Telegram bot token.
