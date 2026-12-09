@@ -8,6 +8,19 @@ The bot runs as one Docker container with SQLite. Search settings are stored in 
 
 The search client fetches Funda's public koop search pages using `curl_cffi` and parses listing metadata with `BeautifulSoup`; supported filters include location, price, living area, rooms, bedrooms, property type, energy label, construction year, publication date, and radius. Already-seen listing URLs are skipped before fetching detail pages to minimize requests.
 
+## Quick Start (One Command)
+
+**Stable (`main`)** and **Beta v2.0 (`beta`)** are published as **two separate Docker packages** with separate container names, directories, and databases — so you can run **both at the same time** on the same machine (just use a separate Telegram bot token from `@BotFather` for each):
+
+- **Install Stable (`main`)** (`ghcr.io/swegu/fundabot_estates:latest`, container `funda-koop-bot`, dir `./fundabot_estates`):
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Swegu/fundabot_estates/main/setup.sh | bash
+  ```
+- **Install Beta v2.0 (`beta`)** (`ghcr.io/swegu/fundabot_estates_beta:latest`, container `funda-koop-bot-beta`, dir `./fundabot_estates_beta`):
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Swegu/fundabot_estates/beta/setup.sh | bash
+  ```
+
 ## Configure `.env`
 
 ```env
