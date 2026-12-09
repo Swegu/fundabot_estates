@@ -2,7 +2,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app import db, funda, notifier, runtime_status, status_notifier
 from app.bot import build_application
@@ -31,7 +31,7 @@ class SearchState:
 
 
 def _next_run_wall(seconds: int) -> datetime:
-    return datetime.now(timezone.utc) + timedelta(seconds=seconds)
+    return datetime.now(UTC) + timedelta(seconds=seconds)
 
 
 def _format_delay(seconds: int) -> str:

@@ -1,11 +1,11 @@
 import html
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters as tg_filters
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler
+from telegram.ext import filters as tg_filters
 
 from app import db, runtime_status
 from app.funda import build_funda_link
-
 
 TEXT = {
     "en": {

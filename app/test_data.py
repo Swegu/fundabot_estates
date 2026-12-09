@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-
 TEST_LISTINGS = [
     {
         "id": "A",
@@ -100,7 +99,4 @@ def matches_search(item: dict, search: dict) -> bool:
         return False
 
     energy_labels = {x.upper() for x in search.get("energy_labels", [])}
-    if energy_labels and item["energy_label"].upper() not in energy_labels:
-        return False
-
-    return True
+    return not (energy_labels and item["energy_label"].upper() not in energy_labels)

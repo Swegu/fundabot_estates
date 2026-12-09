@@ -8,8 +8,8 @@ import os
 import re
 import time
 import unicodedata
+from collections.abc import Iterable
 from html import unescape
-from typing import Iterable
 from urllib.parse import urlencode, urlparse
 
 from bs4 import BeautifulSoup
@@ -265,7 +265,7 @@ def _extract_dl_values(html: str) -> dict[str, str]:
     for dl in soup.find_all("dl"):
         dts = dl.find_all("dt")
         dds = dl.find_all("dd")
-        for dt, dd in zip(dts, dds):
+        for dt, dd in zip(dts, dds, strict=False):
             key = " ".join(dt.stripped_strings).strip()
             value = " ".join(dd.stripped_strings).strip()
             if key and value and key not in values:

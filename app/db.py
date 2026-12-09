@@ -1,7 +1,7 @@
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 SEARCH_COLUMNS = {
     "language": "TEXT NOT NULL DEFAULT ''",
@@ -60,7 +60,7 @@ def mark_seen(db_path: str, listing: dict) -> None:
         con.execute("""INSERT OR IGNORE INTO seen_listings
             (url, address, city, price, sqm, first_seen) VALUES (?, ?, ?, ?, ?, ?)""",
             (listing["url"], listing["address"], listing["city"], listing["price"], listing["sqm"],
-             datetime.now(timezone.utc).isoformat()))
+             datetime.now(UTC).isoformat()))
 
 
 def is_new_for_search(db_path: str, chat_id: str, url: str) -> bool:
@@ -77,7 +77,7 @@ def get_seen_urls_for_search(db_path: str, chat_id: str) -> set[str]:
 def mark_search_seen(db_path: str, chat_id: str, url: str) -> None:
     with _connect(db_path) as con:
         con.execute("INSERT OR IGNORE INTO search_seen (chat_id,url,seen_at) VALUES (?,?,?)",
-                    (str(chat_id), url, datetime.now(timezone.utc).isoformat()))
+                    (str(chat_id), url, datetime.now(UTC).isoformat()))
 
 
 def get_search(db_path: str, chat_id: str):
@@ -90,7 +90,7 @@ def get_search(db_path: str, chat_id: str):
 
 
 def save_search(db_path: str, chat_id: str, search: dict) -> None:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     values = (str(chat_id), search.get("language", ""), search.get("min_price", 0), search.get("max_price", 0),
               search.get("min_sqm", 0), search.get("max_sqm", 0), search.get("min_rooms", 0), search.get("max_rooms", 0),
               search.get("min_bedrooms", 0), search.get("max_bedrooms", 0), search.get("min_year", 0),
