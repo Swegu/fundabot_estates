@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from threading import Lock
 
 _lock = Lock()
@@ -24,7 +25,7 @@ def mark_success(chat_id, next_run, result_count):
     update(
         chat_id,
         funda_ok=True,
-        last_success=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+        last_success=datetime.now(UTC),
         next_run=next_run,
         last_error=None,
         failures=0,
