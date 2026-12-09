@@ -1,6 +1,5 @@
 import requests
 
-
 MESSAGES = {
     "en": {
         "startup": "🤖 Funda bot started. Monitoring is active.",

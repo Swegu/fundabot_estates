@@ -8,8 +8,8 @@ import os
 import re
 import time
 import unicodedata
+from collections.abc import Iterable
 from html import unescape
-from typing import Iterable
 from urllib.parse import urlencode, urlparse
 
 from bs4 import BeautifulSoup
@@ -265,7 +265,7 @@ def _extract_dl_values(html: str) -> dict[str, str]:
     for dl in soup.find_all("dl"):
         dts = dl.find_all("dt")
         dds = dl.find_all("dd")
-        for dt, dd in zip(dts, dds):
+        for dt, dd in zip(dts, dds, strict=False):
             key = " ".join(dt.stripped_strings).strip()
             value = " ".join(dd.stripped_strings).strip()
             if key and value and key not in values:
@@ -283,6 +283,37 @@ def _parse_sqm(value: str | None) -> int:
     return int(digits) if digits else -1
 
 
+def _parse_int(value: str | None) -> int | None:
+    if not value:
+        return None
+    match = re.search(r"(\d+)", value)
+    return int(match.group(1)) if match else None
+
+
+def _parse_rooms_and_bedrooms(value: str | None) -> tuple[int | None, int | None]:
+    if not value:
+        return None, None
+    rooms_match = re.search(r"(\d+)\s*kamer", value.lower())
+    bed_match = re.search(r"(\d+)\s*slaapkamer", value.lower())
+    rooms = int(rooms_match.group(1)) if rooms_match else _parse_int(value)
+    bedrooms = int(bed_match.group(1)) if bed_match else None
+    return rooms, bedrooms
+
+
+def _parse_energy_label(value: str | None) -> str:
+    if not value:
+        return ""
+    match = re.search(r"(?<![A-Z0-9])(A\+{1,4}|[A-G])(?![A-Z0-9+])", value.upper())
+    return match.group(1) if match else ""
+
+
+def _parse_year(value: str | None) -> int | None:
+    if not value:
+        return None
+    match = re.search(r"\b(1[6-9]\d{2}|20\d{2})\b", value)
+    return int(match.group(1)) if match else None
+
+
 def _clean_detail(html: str, url: str) -> dict:
     product = _first_product(_json_ld_blocks(html))
     if not product:
@@ -298,10 +329,29 @@ def _clean_detail(html: str, url: str) -> dict:
     if sqm < 0:
         sqm = _parse_sqm(dl_values.get("Gebruiksoppervlakte wonen"))
 
+    rooms, bedrooms = _parse_rooms_and_bedrooms(dl_values.get("Aantal kamers"))
+    energy_label = _parse_energy_label(dl_values.get("Energielabel"))
+    year = _parse_year(dl_values.get("Bouwjaar"))
+
     if not street or not city or price <= 0:
         raise FundaFetchError(f"Incomplete Funda listing data for {url}")
 
-    return {"address": street, "city": city, "price": price, "sqm": sqm, "url": str(product.get("url") or url)}
+    listing = {
+        "address": street,
+        "city": city,
+        "price": price,
+        "sqm": sqm,
+        "url": str(product.get("url") or url),
+    }
+    if rooms is not None:
+        listing["rooms"] = rooms
+    if bedrooms is not None:
+        listing["bedrooms"] = bedrooms
+    if energy_label:
+        listing["energy_label"] = energy_label
+    if year is not None:
+        listing["year"] = year
+    return listing
 
 
 def _extract_page(url: str, html: str) -> list[str]:
@@ -321,7 +371,17 @@ def _extract_page(url: str, html: str) -> list[str]:
     return _result_urls(html)
 
 
-def _search_one_location(session, search: dict, location: str, max_pages: int) -> list[dict]:
+def _normalize_url(url: str) -> str:
+    return url.split("#", 1)[0].rstrip("/")
+
+
+def _search_one_location(
+    session,
+    search: dict,
+    location: str,
+    max_pages: int,
+    skip_urls: set[str] | None = None,
+) -> list[dict]:
     local_search = dict(search)
     local_search["cities"] = [location]
     search_url = build_funda_link(local_search)
@@ -329,6 +389,7 @@ def _search_one_location(session, search: dict, location: str, max_pages: int) -
 
     results: list[dict] = []
     seen_urls: set[str] = set()
+    known_urls = {_normalize_url(u) for u in (skip_urls or ())}
 
     for page in range(1, max_pages + 1):
         page_url = search_url
@@ -338,19 +399,33 @@ def _search_one_location(session, search: dict, location: str, max_pages: int) -
 
         html = _fetch_with_session(session, page_url)
         detail_urls = _extract_page(page_url, html)
-        logger.info("Funda website page=%s location=%s listings=%s", page, location, len(detail_urls))
+        skipped = 0
+        fetched = 0
         if not detail_urls:
+            logger.info("Funda website page=%s location=%s listings=0", page, location)
             break
 
         for detail_url in detail_urls:
-            if detail_url in seen_urls:
+            norm = _normalize_url(detail_url)
+            if norm in seen_urls or norm in known_urls:
+                skipped += 1
                 continue
-            seen_urls.add(detail_url)
+            seen_urls.add(norm)
+            fetched += 1
             try:
                 detail_html = _fetch_with_session(session, detail_url)
                 results.append(_clean_detail(detail_html, detail_url))
             except Exception as exc:
                 logger.warning("Skipping Funda listing %s: %s", detail_url, exc)
+
+        logger.info(
+            "Funda website page=%s location=%s listings=%s fetched=%s skipped_seen=%s",
+            page,
+            location,
+            len(detail_urls),
+            fetched,
+            skipped,
+        )
 
         if len(detail_urls) < RESULTS_PER_PAGE:
             break
@@ -358,7 +433,7 @@ def _search_one_location(session, search: dict, location: str, max_pages: int) -
     return results
 
 
-def search(search: dict, max_pages: int = 3) -> list[dict]:
+def search(search: dict, max_pages: int = 3, skip_urls: Iterable[str] | None = None) -> list[dict]:
     locations = [str(city).strip().lower() for city in (search.get("cities") or []) if str(city).strip()]
     if not locations:
         locations = [""]
@@ -367,10 +442,13 @@ def search(search: dict, max_pages: int = 3) -> list[dict]:
     if radius and len(locations) != 1:
         raise ValueError("Funda radius search requires exactly one location")
 
+    known_urls = {_normalize_url(u) for u in (skip_urls or ())}
+
     logger.info(
-        "Funda search: locations=%s filters=%s transport=curl-cffi-%s+single-session",
+        "Funda search: locations=%s filters=%s known_seen=%s transport=curl-cffi-%s+single-session",
         locations,
         {key: value for key, value in search.items() if value not in (None, 0, [], "", False)},
+        len(known_urls),
         IMPERSONATE,
     )
 
@@ -379,8 +457,10 @@ def search(search: dict, max_pages: int = 3) -> list[dict]:
     with requests.Session(impersonate=IMPERSONATE) as session:
         _prime_session(session, 30)
         for location in locations:
-            for listing in _search_one_location(session, search, location, max_pages):
-                if listing["url"] not in seen_urls:
-                    seen_urls.add(listing["url"])
+            for listing in _search_one_location(session, search, location, max_pages, skip_urls=known_urls):
+                norm = _normalize_url(listing["url"])
+                if norm not in seen_urls:
+                    seen_urls.add(norm)
+                    known_urls.add(norm)
                     all_results.append(listing)
     return all_results

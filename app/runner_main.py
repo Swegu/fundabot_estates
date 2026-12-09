@@ -2,7 +2,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app import db, funda, notifier, runtime_status, status_notifier
 from app.bot import build_application
@@ -31,7 +31,7 @@ class SearchState:
 
 
 def _next_run_wall(seconds: int) -> datetime:
-    return datetime.now(timezone.utc) + timedelta(seconds=seconds)
+    return datetime.now(UTC) + timedelta(seconds=seconds)
 
 
 def _format_delay(seconds: int) -> str:
@@ -89,7 +89,11 @@ def monitor(cfg):
 
     while True:
         now = time.monotonic()
-        searches = [s for s in db.get_active_searches(cfg.DB_PATH) if s.get("language") in ("nl", "en")]
+        searches = [
+            s
+            for s in db.get_active_searches(cfg.DB_PATH)
+            if s.get("language") in ("nl", "en") and cfg.is_chat_allowed(s["chat_id"])
+        ]
         if not searches:
             time.sleep(cfg.POLL_INTERVAL_SECONDS)
             continue
@@ -110,12 +114,13 @@ def monitor(cfg):
                 continue
 
             try:
-                listings = funda.search(search, cfg.MAX_SEARCH_PAGES)
+                known_urls = db.get_seen_urls_for_search(cfg.DB_PATH, chat_id)
+                listings = funda.search(search, cfg.MAX_SEARCH_PAGES, skip_urls=known_urls)
                 recovered = state.was_failing
                 state.schedule_success(time.monotonic(), cfg.POLL_INTERVAL_SECONDS)
                 state.was_failing = False
                 runtime_status.mark_success(chat_id, _next_run_wall(cfg.POLL_INTERVAL_SECONDS), len(listings))
-                logger.info("Chat %s: Funda search succeeded (%d results)", chat_id, len(listings))
+                logger.info("Chat %s: Funda search succeeded (%d new listings)", chat_id, len(listings))
 
                 if recovered:
                     _send_status(cfg, chat_id, language, "recovered", result_count=len(listings))
@@ -151,14 +156,14 @@ def monitor(cfg):
 
 
 def main():
-    cfg = Config()
+    cfg = Config.from_env()
     db.init(cfg.DB_PATH)
     app = build_application(cfg)
     register_test_handler(app)
-    logger.info("Telegram /test command enabled")
+    logger.info("Telegram /test and /diagnose commands enabled")
 
     if cfg.TEST_MODE:
-        logger.info("Telegram test mode enabled: live Funda polling is disabled; /test is available")
+        logger.info("Telegram test mode enabled: live Funda polling is disabled; /test uses synthetic data")
         for search in db.get_active_searches(cfg.DB_PATH):
             if search.get("language") in ("nl", "en"):
                 _send_status(cfg, search["chat_id"], search["language"], "test_mode")

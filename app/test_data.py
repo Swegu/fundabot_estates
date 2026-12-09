@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-
 TEST_LISTINGS = [
     {
         "id": "A",
@@ -71,6 +70,10 @@ def listing_for_notification(item: dict) -> dict:
         "city": item["city"].title(),
         "price": item["price"],
         "sqm": item["sqm"],
+        "rooms": item["rooms"],
+        "bedrooms": item["bedrooms"],
+        "energy_label": item["energy_label"],
+        "year": item["year"],
         "url": f"https://www.funda.nl/detail/test-listing-{item['id'].lower()}/",
     }
 
@@ -100,7 +103,4 @@ def matches_search(item: dict, search: dict) -> bool:
         return False
 
     energy_labels = {x.upper() for x in search.get("energy_labels", [])}
-    if energy_labels and item["energy_label"].upper() not in energy_labels:
-        return False
-
-    return True
+    return not (energy_labels and item["energy_label"].upper() not in energy_labels)

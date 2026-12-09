@@ -1,6 +1,7 @@
 services:
   funda-koop-bot:
-    image: ghcr.io/swegu/hestia_estates:latest
+    build: .
+    image: ghcr.io/swegu/fundabot_estates:latest
     container_name: funda-koop-bot
     restart: unless-stopped
     env_file:
