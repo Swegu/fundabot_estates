@@ -5,10 +5,10 @@ from html import unescape
 import requests
 from bs4 import BeautifulSoup
 from curl_cffi import requests as curl_requests
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import CommandHandler, ContextTypes
 
-from app import db, funda, test_data
+from app import db, funda, notifier, test_data
 
 _LANGUAGE = {"nl", "en"}
 MAX_TEST_MESSAGES = 5
@@ -20,13 +20,12 @@ def _language(search: dict) -> str:
 
 
 def _format_listing(listing: dict, language: str) -> str:
-    sqm = f"{listing['sqm']} m²" if listing["sqm"] != -1 else ("m² onbekend" if language == "nl" else "m² unknown")
-    price = f"€{listing['price']:,}".replace(",", ".")
-    return (
-        f"🏠 {listing['address']}, {listing['city']}\n"
-        f"💰 {price} | 📐 {sqm}\n"
-        f"🔗 {listing['url']}"
-    )
+    return notifier.format_listing(listing, language=language, include_header=False)
+
+
+def _listing_keyboard(url: str, language: str) -> InlineKeyboardMarkup:
+    label = notifier.OPEN_BUTTON.get(language, notifier.OPEN_BUTTON["en"])
+    return InlineKeyboardMarkup([[InlineKeyboardButton(label, url=url)]])
 
 
 def _response_summary(response, transport: str) -> list[str]:
@@ -93,7 +92,11 @@ def _diagnose_funda(url: str) -> str:
 async def _send_listings_capped(update: Update, listings: list[dict], language: str) -> None:
     shown = listings[:MAX_TEST_MESSAGES]
     for index, listing in enumerate(shown):
-        await update.message.reply_text(_format_listing(listing, language), disable_web_page_preview=False)
+        await update.message.reply_text(
+            _format_listing(listing, language),
+            disable_web_page_preview=False,
+            reply_markup=_listing_keyboard(listing["url"], language),
+        )
         if index + 1 < len(shown):
             await asyncio.sleep(MESSAGE_DELAY_SECONDS)
 

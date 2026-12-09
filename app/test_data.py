@@ -70,6 +70,10 @@ def listing_for_notification(item: dict) -> dict:
         "city": item["city"].title(),
         "price": item["price"],
         "sqm": item["sqm"],
+        "rooms": item["rooms"],
+        "bedrooms": item["bedrooms"],
+        "energy_label": item["energy_label"],
+        "year": item["year"],
         "url": f"https://www.funda.nl/detail/test-listing-{item['id'].lower()}/",
     }
 

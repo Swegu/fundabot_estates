@@ -49,15 +49,22 @@ python -u -m app.runner_main
 
 Send `/start`.
 
-After that, the bot shows a button interface for location, price, area, rooms, bedrooms, construction year, property type, energy label, radius, posted within, monitoring, language, and clearing filters.
+After that, the bot shows a guided button interface with:
+- Interactive inline pickers for **radius**, **property type** (multi-select), **energy label** (multi-select), and **posted within**
+- Cancel buttons on prompts and confirmation before clearing all filters
+- Quick-action buttons for **Check now** (`/check`), **Status** (`/status`), and **Funda link** (`/link`)
+- Flexible range input supporting shorthand like `/price 300k 500k` or `/price 300.000 500.000`
+- Rich listing alerts showing price, price per m², living area, rooms/bedrooms, energy label, construction year, and a direct **View on Funda** button
+- Automatic Telegram `/` command menu registration on startup
 
 The commands remain available for power users:
 
 ```text
 /filters
+/check
 /status
 /language
-/price 300000 500000
+/price 300k 500k
 /sqm 80 150
 /rooms 3 6
 /bedrooms 2 4

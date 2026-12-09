@@ -63,7 +63,12 @@ def test_parse_sqm_and_clean_detail():
       }
       </script>
     </head><body>
-      <dl><dt>Woonoppervlakte</dt><dd>105 m²</dd></dl>
+      <dl>
+        <dt>Woonoppervlakte</dt><dd>105 m²</dd>
+        <dt>Aantal kamers</dt><dd>4 kamers (3 slaapkamers)</dd>
+        <dt>Energielabel</dt><dd>A+</dd>
+        <dt>Bouwjaar</dt><dd>2015</dd>
+      </dl>
     </body></html>
     """
     parsed = funda._clean_detail(detail_html, "https://www.funda.nl/detail/koop/rotterdam/huis-1/")
@@ -72,6 +77,10 @@ def test_parse_sqm_and_clean_detail():
         "city": "Rotterdam",
         "price": 425000,
         "sqm": 105,
+        "rooms": 4,
+        "bedrooms": 3,
+        "energy_label": "A+",
+        "year": 2015,
         "url": "https://www.funda.nl/detail/koop/rotterdam/huis-1/",
     }
 

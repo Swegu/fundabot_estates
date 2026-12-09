@@ -29,5 +29,9 @@ def test_listing_for_notification_format():
         "city": "Rotterdam",
         "price": 350000,
         "sqm": 95,
+        "rooms": 4,
+        "bedrooms": 3,
+        "energy_label": "A",
+        "year": 2005,
         "url": "https://www.funda.nl/detail/test-listing-a/",
     }

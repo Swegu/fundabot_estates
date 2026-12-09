@@ -283,6 +283,37 @@ def _parse_sqm(value: str | None) -> int:
     return int(digits) if digits else -1
 
 
+def _parse_int(value: str | None) -> int | None:
+    if not value:
+        return None
+    match = re.search(r"(\d+)", value)
+    return int(match.group(1)) if match else None
+
+
+def _parse_rooms_and_bedrooms(value: str | None) -> tuple[int | None, int | None]:
+    if not value:
+        return None, None
+    rooms_match = re.search(r"(\d+)\s*kamer", value.lower())
+    bed_match = re.search(r"(\d+)\s*slaapkamer", value.lower())
+    rooms = int(rooms_match.group(1)) if rooms_match else _parse_int(value)
+    bedrooms = int(bed_match.group(1)) if bed_match else None
+    return rooms, bedrooms
+
+
+def _parse_energy_label(value: str | None) -> str:
+    if not value:
+        return ""
+    match = re.search(r"\b(A\+{1,4}|[A-G])\b", value.upper())
+    return match.group(1) if match else ""
+
+
+def _parse_year(value: str | None) -> int | None:
+    if not value:
+        return None
+    match = re.search(r"\b(1[6-9]\d{2}|20\d{2})\b", value)
+    return int(match.group(1)) if match else None
+
+
 def _clean_detail(html: str, url: str) -> dict:
     product = _first_product(_json_ld_blocks(html))
     if not product:
@@ -298,10 +329,29 @@ def _clean_detail(html: str, url: str) -> dict:
     if sqm < 0:
         sqm = _parse_sqm(dl_values.get("Gebruiksoppervlakte wonen"))
 
+    rooms, bedrooms = _parse_rooms_and_bedrooms(dl_values.get("Aantal kamers"))
+    energy_label = _parse_energy_label(dl_values.get("Energielabel"))
+    year = _parse_year(dl_values.get("Bouwjaar"))
+
     if not street or not city or price <= 0:
         raise FundaFetchError(f"Incomplete Funda listing data for {url}")
 
-    return {"address": street, "city": city, "price": price, "sqm": sqm, "url": str(product.get("url") or url)}
+    listing = {
+        "address": street,
+        "city": city,
+        "price": price,
+        "sqm": sqm,
+        "url": str(product.get("url") or url),
+    }
+    if rooms is not None:
+        listing["rooms"] = rooms
+    if bedrooms is not None:
+        listing["bedrooms"] = bedrooms
+    if energy_label:
+        listing["energy_label"] = energy_label
+    if year is not None:
+        listing["year"] = year
+    return listing
 
 
 def _extract_page(url: str, html: str) -> list[str]:
