@@ -1,8 +1,8 @@
 services:
-  funda-koop-bot:
+  funda-koop-bot-beta:
     build: .
-    image: ghcr.io/swegu/fundabot_estates:latest
-    container_name: funda-koop-bot
+    image: ghcr.io/swegu/fundabot_estates_beta:latest
+    container_name: funda-koop-bot-beta
     restart: unless-stopped
     env_file:
       - .env

@@ -4,10 +4,11 @@ on:
   push:
     branches:
       - main
-      - alpha
+      - beta
   pull_request:
     branches:
       - main
+      - beta
 
 jobs:
   test:
@@ -55,6 +56,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Determine image package
+        id: meta
+        run: |
+          if [ "${{ github.ref_name }}" = "beta" ]; then
+            echo "image=ghcr.io/swegu/fundabot_estates_beta" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=ghcr.io/swegu/fundabot_estates" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
@@ -62,7 +72,8 @@ jobs:
           push: true
           platforms: linux/amd64,linux/arm64
           tags: |
-            ghcr.io/swegu/fundabot_estates:${{ github.ref_name == 'main' && 'latest' || 'alpha' }}
-            ghcr.io/swegu/fundabot_estates:${{ github.sha }}
+            ${{ steps.meta.outputs.image }}:latest
+            ${{ steps.meta.outputs.image }}:${{ github.ref_name }}
+            ${{ steps.meta.outputs.image }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

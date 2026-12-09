@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_RAW_BASE="https://raw.githubusercontent.com/Swegu/fundabot_estates/main"
-IMAGE="ghcr.io/swegu/fundabot_estates:latest"
+REPO_RAW_BASE="https://raw.githubusercontent.com/Swegu/fundabot_estates/beta"
+IMAGE="ghcr.io/swegu/fundabot_estates_beta:latest"
+SERVICE_NAME="funda-koop-bot-beta"
 
 prompt() {
   local message="$1"
@@ -26,9 +27,11 @@ prompt_secret() {
   printf "%s" "$reply"
 }
 
-echo "========================================"
-echo "  Funda Koop Bot v2.0 — Quick Setup"
-echo "========================================"
+echo "============================================"
+echo "  Funda Koop Bot v2.0 (Beta) — Quick Setup"
+echo "============================================"
+echo "Installs as a separate container (${SERVICE_NAME}) so it can run"
+echo "side-by-side with the stable version (use a separate Telegram bot token)."
 echo ""
 
 # 1. Verify Docker & Docker Compose
@@ -42,7 +45,7 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 
 # 2. Choose installation directory
-INSTALL_DIR="$(prompt "Installation directory" "./fundabot_estates")"
+INSTALL_DIR="$(prompt "Installation directory" "./fundabot_estates_beta")"
 mkdir -p "$INSTALL_DIR/data"
 # Ensure the container's non-root appuser can write SQLite WAL files to ./data
 chmod 777 "$INSTALL_DIR/data"
@@ -51,7 +54,7 @@ cd "$INSTALL_DIR"
 # 3. Download docker-compose.yml (or keep existing if already in repo)
 if [[ ! -f docker-compose.yml ]]; then
   echo ""
-  echo "Downloading docker-compose.yml..."
+  echo "Downloading beta docker-compose.yml..."
   curl -fsSL "$REPO_RAW_BASE/docker-compose.yml" -o docker-compose.yml
 fi
 
@@ -67,6 +70,7 @@ if [[ "${WRITE_ENV,,}" == "y" || "${WRITE_ENV,,}" == "yes" ]]; then
   echo ""
   echo "--- Step 1: Telegram Bot ---"
   echo "Create a bot with @BotFather on Telegram (/newbot) and paste the token below."
+  echo "(If running alongside the stable bot, create a second bot token so they don't conflict.)"
   TELEGRAM_BOT_TOKEN=""
   while [[ -z "$TELEGRAM_BOT_TOKEN" ]]; do
     TELEGRAM_BOT_TOKEN="$(prompt_secret "Telegram Bot Token (input hidden)")"
@@ -101,7 +105,7 @@ TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
 ALLOWED_CHAT_IDS=${ALLOWED_CHAT_IDS}
 
 # Runtime
-DB_PATH=/data/funda-koop.sqlite3
+DB_PATH=/data/funda-koop-beta.sqlite3
 POLL_INTERVAL_SECONDS=${POLL_INTERVAL_SECONDS}
 FAVORITES_CHECK_INTERVAL_SECONDS=21600
 MAX_SEARCH_PAGES=2
@@ -127,7 +131,7 @@ fi
 if [[ -n "$WEB_PORT" && "$WEB_PORT" != "0" ]]; then
   cat > docker-compose.override.yml <<EOF
 services:
-  funda-koop-bot:
+  ${SERVICE_NAME}:
     ports:
       - "${WEB_PORT}:${WEB_PORT}"
 EOF
@@ -136,18 +140,18 @@ else
   rm -f docker-compose.override.yml
 fi
 
-# 6. Pull latest image & start container
+# 6. Pull latest beta image & start container
 echo ""
-echo "Pulling ${IMAGE} and starting Funda Koop Bot..."
+echo "Pulling ${IMAGE} and starting Funda Koop Bot (Beta)..."
 docker compose pull
 docker compose up -d
 
 echo ""
-echo "========================================"
-echo "  Funda Koop Bot is running!"
-echo "========================================"
+echo "============================================"
+echo "  Funda Koop Bot v2.0 (Beta) is running!"
+echo "============================================"
 echo "Next steps:"
-echo "  1. Open your bot in Telegram and send /start"
+echo "  1. Open your beta bot in Telegram and send /start"
 echo "  2. Choose your language, set your filters, and tap 'Start monitoring'"
 if [[ -n "$WEB_PORT" && "$WEB_PORT" != "0" ]]; then
   echo "  3. Open the Web Dashboard at: http://localhost:${WEB_PORT}"
@@ -155,5 +159,5 @@ fi
 echo ""
 echo "Useful commands (from $(pwd)):"
 echo "  docker compose logs -f         # View live logs"
-echo "  docker compose restart         # Restart the bot"
-echo "  docker compose pull && docker compose up -d   # Update to latest version"
+echo "  docker compose restart         # Restart the beta bot"
+echo "  docker compose pull && docker compose up -d   # Update to latest beta"

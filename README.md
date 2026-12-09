@@ -1,4 +1,4 @@
-# Funda Koop Bot v2.0
+# Funda Koop Bot v2.0 (Beta)
 
 # **If anybody ever reads this, keep in mind this project is pure AI Slop with 0 development knowledge. It is made and meant for own use**
 
@@ -10,15 +10,20 @@ The bot runs as a single lightweight Docker container with SQLite (WAL mode) on 
 
 ## Quick Start (One Command)
 
-Install and start everything with a single command. The interactive installer downloads the required files, guides you through setting up your Telegram bot token, optional chat allowlist, polling interval, and optional Web Dashboard, then pulls and starts the Docker container:
+**Stable (`main`)** and **Beta v2.0 (`beta`)** are published as **two separate Docker packages** with separate container names, directories, and databases — so you can run **both at the same time** on the same machine (just use a separate Telegram bot token from `@BotFather` for each):
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Swegu/fundabot_estates/main/setup.sh | bash
-```
+- **Install Beta v2.0** (`ghcr.io/swegu/fundabot_estates_beta:latest`, container `funda-koop-bot-beta`, dir `./fundabot_estates_beta`):
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Swegu/fundabot_estates/beta/setup.sh | bash
+  ```
+- **Install Stable** (`ghcr.io/swegu/fundabot_estates:latest`, container `funda-koop-bot`, dir `./fundabot_estates`):
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Swegu/fundabot_estates/main/setup.sh | bash
+  ```
 
 **Before running the command, you only need:**
 1. **Docker** with Docker Compose v2 installed (`docker compose version`)
-2. A **Telegram Bot Token** — message [`@BotFather`](https://t.me/BotFather) on Telegram, send `/newbot`, and copy the token
+2. A **Telegram Bot Token** — message [`@BotFather`](https://t.me/BotFather) on Telegram, send `/newbot`, and copy the token (create a second bot if running Stable and Beta simultaneously)
 3. *(Optional)* Your **Telegram Chat ID** — message [`@userinfobot`](https://t.me/userinfobot) on Telegram if you want to restrict the bot to only your chat(s)
 
 Once the script finishes, open your bot in Telegram and send **`/start`**.
