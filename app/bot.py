@@ -4,7 +4,6 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters as tg_filters
 
 from app import db, runtime_status
-from app.config import Config
 from app.funda import build_funda_link
 
 
@@ -100,8 +99,12 @@ def default_search(chat_id, language=""):
     }
 
 
-def get_search(chat_id):
-    return db.get_search(Config.DB_PATH, str(chat_id)) or default_search(chat_id)
+def _db_path(context: ContextTypes.DEFAULT_TYPE) -> str:
+    return context.bot_data["cfg"].DB_PATH
+
+
+def get_search(db_path: str, chat_id):
+    return db.get_search(db_path, str(chat_id)) or default_search(chat_id)
 
 
 def lang(search):
@@ -207,8 +210,8 @@ def status_summary(s: dict, status: dict) -> str:
     return "\n".join(lines)
 
 
-def require_language(update):
-    s = get_search(update.effective_chat.id)
+def require_language(update, context):
+    s = get_search(_db_path(context), update.effective_chat.id)
     return s if lang(s) else None
 
 
@@ -217,7 +220,7 @@ async def show_language(message):
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    s = get_search(update.effective_chat.id)
+    s = get_search(_db_path(context), update.effective_chat.id)
     if not lang(s):
         await update.message.reply_text("Welcome / Welkom!\n\nPlease choose your language / Kies je taal:", reply_markup=language_keyboard())
         return
@@ -228,14 +231,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def filters_command(update, context):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     await update.message.reply_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
 
 
 async def status_command(update, context):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     status = runtime_status.get(update.effective_chat.id)
@@ -243,7 +246,7 @@ async def status_command(update, context):
 
 
 async def help_command(update, context):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     await update.message.reply_text(t(s, "help") + "\n\n/city Rotterdam+Utrecht\n/price 300000 500000\n/sqm 80 150\n/rooms 3 6\n/bedrooms 2 4\n/year 1990 2026\n/type house+apartment\n/energy A+B+C\n/radius 10\n/posted 3\n/status\n/clear\n/on\n/off\n/link")
@@ -259,7 +262,7 @@ def parse_range(args, label, s):
 
 
 async def save_range(update, context, key_min, key_max, label):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     try:
@@ -267,7 +270,7 @@ async def save_range(update, context, key_min, key_max, label):
     except (ValueError, TypeError):
         await update.message.reply_text(t(s, "invalid")); return
     s[key_min], s[key_max] = a, b
-    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    db.save_search(_db_path(context), update.effective_chat.id, s)
     await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
 
 
@@ -279,34 +282,34 @@ async def year(update, context): await save_range(update, context, "min_year", "
 
 
 async def city(update, context):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     s["cities"] = [x.strip().lower() for x in " ".join(context.args).replace(",", "+").split("+") if x.strip()]
-    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    db.save_search(_db_path(context), update.effective_chat.id, s)
     await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
 
 
 async def type_command(update, context):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     s["object_types"] = [x.strip().lower() for x in " ".join(context.args).replace(",", "+").split("+") if x.strip()]
-    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    db.save_search(_db_path(context), update.effective_chat.id, s)
     await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
 
 
 async def energy(update, context):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     s["energy_labels"] = [x.strip().upper() for x in " ".join(context.args).replace(",", "+").split("+") if x.strip()]
-    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    db.save_search(_db_path(context), update.effective_chat.id, s)
     await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
 
 
 async def radius(update, context):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     try:
@@ -315,12 +318,12 @@ async def radius(update, context):
     except (ValueError, IndexError):
         await update.message.reply_text(t(s, "invalid")); return
     s["radius_km"] = value
-    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    db.save_search(_db_path(context), update.effective_chat.id, s)
     await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
 
 
 async def posted(update, context):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     try:
@@ -329,34 +332,34 @@ async def posted(update, context):
     except (ValueError, IndexError):
         await update.message.reply_text(t(s, "invalid")); return
     s["publication_days"] = value
-    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    db.save_search(_db_path(context), update.effective_chat.id, s)
     await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
 
 
 async def clear(update, context):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     new_search = default_search(update.effective_chat.id, s["language"])
-    db.save_search(Config.DB_PATH, update.effective_chat.id, new_search)
+    db.save_search(_db_path(context), update.effective_chat.id, new_search)
     await update.message.reply_text(t(new_search, "nothing_to_clear"), reply_markup=main_keyboard(new_search))
 
 
-async def set_monitoring(update, active):
-    s = require_language(update)
+async def set_monitoring(update, context, active):
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     s["active"] = active
-    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    db.save_search(_db_path(context), update.effective_chat.id, s)
     await update.message.reply_text(t(s, "monitor_started" if active else "monitor_stopped"), reply_markup=main_keyboard(s))
 
 
-async def on(update, context): await set_monitoring(update, True)
-async def off(update, context): await set_monitoring(update, False)
+async def on(update, context): await set_monitoring(update, context, True)
+async def off(update, context): await set_monitoring(update, context, False)
 
 
 async def link(update, context):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message); return
     try:
@@ -392,12 +395,13 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
     chat_id = q.message.chat.id
+    db_path = _db_path(context)
 
     if q.data in ("language_nl", "language_en"):
         selected = q.data.split("_", 1)[1]
-        s = get_search(chat_id)
+        s = get_search(db_path, chat_id)
         s["language"] = selected
-        db.save_search(Config.DB_PATH, chat_id, s)
+        db.save_search(db_path, chat_id, s)
         await q.edit_message_text(
             TEXT[selected]["language_saved"] + "\n\n" + TEXT[selected]["filters_intro"] + "\n\n" + summary(s),
             parse_mode="HTML",
@@ -405,7 +409,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    s = get_search(chat_id)
+    s = get_search(db_path, chat_id)
     if not lang(s):
         await show_language(q.message)
         return
@@ -418,12 +422,12 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if q.data == "toggle_monitoring":
         s["active"] = not s["active"]
-        db.save_search(Config.DB_PATH, chat_id, s)
+        db.save_search(db_path, chat_id, s)
         await q.edit_message_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
         return
     if q.data == "clear":
         s = default_search(chat_id, s["language"])
-        db.save_search(Config.DB_PATH, chat_id, s)
+        db.save_search(db_path, chat_id, s)
         await q.edit_message_text(t(s, "nothing_to_clear"), reply_markup=main_keyboard(s))
         return
     if q.data.startswith("publication_"):
@@ -436,7 +440,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         context.user_data.pop("pending_filter", None)
         s["publication_days"] = publication_value
-        db.save_search(Config.DB_PATH, chat_id, s)
+        db.save_search(db_path, chat_id, s)
         await q.edit_message_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
         return
 
@@ -464,7 +468,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    s = require_language(update)
+    s = require_language(update, context)
     if not s:
         await show_language(update.message)
         return
@@ -503,12 +507,13 @@ async def text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(t(s, "invalid") + "\n\n" + pending_prompt(s, action))
         return
 
-    db.save_search(Config.DB_PATH, update.effective_chat.id, s)
+    db.save_search(_db_path(context), update.effective_chat.id, s)
     await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
 
 
 def build_application(cfg):
     app = Application.builder().token(cfg.TELEGRAM_BOT_TOKEN).build()
+    app.bot_data["cfg"] = cfg
     handlers = {
         "start": start, "help": help_command, "filters": filters_command, "status": status_command,
         "language": language_command, "price": price, "sqm": sqm, "rooms": rooms, "bedrooms": bedrooms,
