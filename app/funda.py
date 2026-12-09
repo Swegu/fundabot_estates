@@ -303,7 +303,7 @@ def _parse_rooms_and_bedrooms(value: str | None) -> tuple[int | None, int | None
 def _parse_energy_label(value: str | None) -> str:
     if not value:
         return ""
-    match = re.search(r"\b(A\+{1,4}|[A-G])\b", value.upper())
+    match = re.search(r"(?<![A-Z0-9])(A\+{1,4}|[A-G])(?![A-Z0-9+])", value.upper())
     return match.group(1) if match else ""
 
 
