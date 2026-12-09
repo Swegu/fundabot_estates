@@ -1,12 +1,11 @@
-import json
-import logging
-from urllib.parse import urlencode
+import html
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters as tg_filters
 
-from app import db
+from app import db, runtime_status
 from app.config import Config
+from app.funda import build_funda_link
 
 
 TEXT = {
@@ -38,6 +37,16 @@ TEXT = {
         "help": "Use the buttons to configure your search. Commands are also available with /help.",
         "link": "Funda search link:",
         "language_first": "Please choose a language first.",
+        "status_title": "Monitoring status",
+        "status_health": "Funda status",
+        "status_ok": "OK",
+        "status_error": "Error",
+        "status_pending": "Not yet polled",
+        "status_last_success": "Last successful poll",
+        "status_next_run": "Next scheduled poll",
+        "status_results": "Last result count",
+        "status_failures": "Consecutive failures",
+        "status_last_error": "Last error",
     },
     "nl": {
         "welcome": "Welkom bij de Funda koopbot.",
@@ -48,7 +57,7 @@ TEXT = {
         "bedrooms": "Slaapkamers", "year": "Bouwjaar", "type": "Woningtype",
         "energy": "Energielabel", "radius": "Straal", "publication": "Aangeboden sinds", "language": "Taal",
         "start_monitoring": "Monitoring starten", "stop_monitoring": "Monitoring stoppen",
-        "filters": "Filters wissen", "clear": "Filters wissen", "all_locations": "alle locaties",
+        "filters": "Mijn filters", "clear": "Filters wissen", "all_locations": "alle locaties",
         "all_types": "alle woningtypen", "all_labels": "alle labels", "no_limit": "geen limiet",
         "all_posted": "elke leeftijd", "monitoring": "Monitoring", "on": "aan", "off": "uit", "none": "geen",
         "back": "Terug", "save": "Opslaan", "cancel": "Annuleren", "change_language": "Taal wijzigen",
@@ -67,6 +76,16 @@ TEXT = {
         "help": "Gebruik de knoppen om je zoekopdracht in te stellen. Commando's zijn ook beschikbaar via /help.",
         "link": "Funda zoeklink:",
         "language_first": "Kies eerst een taal.",
+        "status_title": "Monitoringstatus",
+        "status_health": "Funda-status",
+        "status_ok": "OK",
+        "status_error": "Fout",
+        "status_pending": "Nog niet gecontroleerd",
+        "status_last_success": "Laatste geslaagde check",
+        "status_next_run": "Volgende geplande check",
+        "status_results": "Laatste aantal woningen",
+        "status_failures": "Opeenvolgende fouten",
+        "status_last_error": "Laatste fout",
     },
 }
 
@@ -133,12 +152,12 @@ def publication_label(value, language):
 
 def summary(s):
     language = lang(s) or "en"
-    locations = ", ".join(s["cities"]) if s["cities"] else TEXT[language]["all_locations"]
-    types = ", ".join(s["object_types"]) if s["object_types"] else TEXT[language]["all_types"]
-    labels = ", ".join(s["energy_labels"]) if s["energy_labels"] else TEXT[language]["all_labels"]
+    locations = html.escape(", ".join(s["cities"])) if s["cities"] else TEXT[language]["all_locations"]
+    types = html.escape(", ".join(s["object_types"])) if s["object_types"] else TEXT[language]["all_types"]
+    labels = html.escape(", ".join(s["energy_labels"])) if s["energy_labels"] else TEXT[language]["all_labels"]
     price = f"€{s['min_price']:,} – €{s['max_price']:,}".replace(",", ".") if s["min_price"] or s["max_price"] else TEXT[language]["no_limit"]
     return (
-        f"🏠 *Funda {'property search' if language == 'en' else 'koop zoeken'}*\n\n"
+        f"🏠 <b>Funda {'property search' if language == 'en' else 'koop zoeken'}</b>\n\n"
         f"📍 {TEXT[language]['location']}: {locations}\n"
         f"📏 {TEXT[language]['radius']}: {fmt(s['radius_km'], ' km', language)}\n"
         f"💰 {TEXT[language]['price']}: {price}\n"
@@ -151,6 +170,41 @@ def summary(s):
         f"🕒 {TEXT[language]['publication']}: {publication_label(s.get('publication_days'), language)}\n"
         f"▶️ {TEXT[language]['monitoring']}: {TEXT[language]['on'] if s['active'] else TEXT[language]['off']}"
     )
+
+
+def _fmt_timestamp(value, language: str) -> str:
+    if not value:
+        return TEXT[language]["none"]
+    return value.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def status_summary(s: dict, status: dict) -> str:
+    language = lang(s) or "en"
+    funda_ok = status.get("funda_ok")
+    if funda_ok is True:
+        health = f"✅ {TEXT[language]['status_ok']}"
+    elif funda_ok is False:
+        health = f"⚠️ {TEXT[language]['status_error']}"
+    else:
+        health = f"⏳ {TEXT[language]['status_pending']}"
+
+    result_count = status.get("result_count")
+    results_text = str(result_count) if result_count is not None else TEXT[language]["none"]
+
+    lines = [
+        f"📊 <b>{TEXT[language]['status_title']}</b>",
+        "",
+        f"▶️ {TEXT[language]['monitoring']}: {TEXT[language]['on'] if s['active'] else TEXT[language]['off']}",
+        f"🔎 {TEXT[language]['status_health']}: {health}",
+        f"🕒 {TEXT[language]['status_last_success']}: {_fmt_timestamp(status.get('last_success'), language)}",
+        f"⏭ {TEXT[language]['status_next_run']}: {_fmt_timestamp(status.get('next_run'), language)}",
+        f"🏠 {TEXT[language]['status_results']}: {results_text}",
+    ]
+    if status.get("failures"):
+        lines.append(f"🔁 {TEXT[language]['status_failures']}: {status['failures']}")
+    if status.get("last_error"):
+        lines.append(f"❌ {TEXT[language]['status_last_error']}: {html.escape(str(status['last_error'])[:300])}")
+    return "\n".join(lines)
 
 
 def require_language(update):
@@ -177,14 +231,22 @@ async def filters_command(update, context):
     s = require_language(update)
     if not s:
         await show_language(update.message); return
-    await update.message.reply_text(summary(s), parse_mode="Markdown", reply_markup=main_keyboard(s))
+    await update.message.reply_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
+
+
+async def status_command(update, context):
+    s = require_language(update)
+    if not s:
+        await show_language(update.message); return
+    status = runtime_status.get(update.effective_chat.id)
+    await update.message.reply_text(status_summary(s, status), parse_mode="HTML", reply_markup=main_keyboard(s))
 
 
 async def help_command(update, context):
     s = require_language(update)
     if not s:
         await show_language(update.message); return
-    await update.message.reply_text(t(s, "help") + "\n\n/city Rotterdam+Utrecht\n/price 300000 500000\n/sqm 80 150\n/rooms 3 6\n/bedrooms 2 4\n/year 1990 2026\n/type house+apartment\n/energy A+B+C\n/radius 10\n/posted 3\n/clear\n/on\n/off\n/link", parse_mode="Markdown")
+    await update.message.reply_text(t(s, "help") + "\n\n/city Rotterdam+Utrecht\n/price 300000 500000\n/sqm 80 150\n/rooms 3 6\n/bedrooms 2 4\n/year 1990 2026\n/type house+apartment\n/energy A+B+C\n/radius 10\n/posted 3\n/status\n/clear\n/on\n/off\n/link")
 
 
 def parse_range(args, label, s):
@@ -293,94 +355,6 @@ async def on(update, context): await set_monitoring(update, True)
 async def off(update, context): await set_monitoring(update, False)
 
 
-_CONSTRUCTION_PERIODS = (
-    ("before_1906", 0, 1905),
-    ("1906_to_1930", 1906, 1930),
-    ("1931_to_1944", 1931, 1944),
-    ("1945_to_1959", 1945, 1959),
-    ("1960_to_1970", 1960, 1970),
-    ("1971_to_1980", 1971, 1980),
-    ("1981_to_1990", 1981, 1990),
-    ("1991_to_2000", 1991, 2000),
-    ("2001_to_2010", 2001, 2010),
-    ("after_2020", 2021, 9999),
-)
-
-
-def _funda_json_array(values):
-    return json.dumps(values, separators=(",", ":"))
-
-
-def _range_value(minimum, maximum):
-    if not minimum and not maximum:
-        return None
-    low = str(minimum) if minimum else ""
-    high = str(maximum) if maximum else ""
-    return f"{low}-{high}"
-
-
-def _construction_period(search):
-    minimum = int(search.get("min_year") or 0)
-    maximum = int(search.get("max_year") or 0)
-    if not minimum and not maximum:
-        return None
-    for period, period_min, period_max in _CONSTRUCTION_PERIODS:
-        if minimum == period_min and (maximum == period_max or (period == "after_2020" and maximum == 0)):
-            return period
-    return None
-
-
-def build_funda_link(search: dict) -> str:
-    """Build a Funda buy-search URL from all filters Funda exposes in its URL."""
-    params = []
-    cities = [city.strip().lower() for city in search.get("cities", []) if city and city.strip()]
-    radius_km = int(search.get("radius_km") or 0)
-
-    if cities:
-        selected_areas = cities
-        if radius_km:
-            if len(cities) == 1:
-                selected_areas = [f"{cities[0]},+{radius_km}km"]
-            else:
-                raise ValueError("Funda radius links require exactly one location")
-        params.append(("selected_area", _funda_json_array(selected_areas)))
-
-    value = _range_value(search.get("min_price"), search.get("max_price"))
-    if value:
-        params.append(("price", value))
-
-    value = _range_value(search.get("min_sqm"), search.get("max_sqm"))
-    if value:
-        params.append(("floor_area", value))
-
-    value = _range_value(search.get("min_rooms"), search.get("max_rooms"))
-    if value:
-        params.append(("rooms", value))
-
-    value = _range_value(search.get("min_bedrooms"), search.get("max_bedrooms"))
-    if value:
-        params.append(("bedrooms", value))
-
-    object_types = [value.strip().lower() for value in search.get("object_types", []) if value and value.strip()]
-    if object_types:
-        params.append(("object_type", _funda_json_array(object_types)))
-
-    energy_labels = [value.strip().upper() for value in search.get("energy_labels", []) if value and value.strip()]
-    if energy_labels:
-        params.append(("energy_label", _funda_json_array(energy_labels)))
-
-    construction_period = _construction_period(search)
-    if construction_period:
-        params.append(("construction_period", _funda_json_array([construction_period])))
-
-    publication_days = int(search.get("publication_days") or 0)
-    if publication_days in (1, 3, 5, 10, 30):
-        params.append(("publication_date", str(publication_days)))
-
-    query = urlencode(params)
-    return "https://www.funda.nl/zoeken/koop" + (f"?{query}" if query else "")
-
-
 async def link(update, context):
     s = require_language(update)
     if not s:
@@ -426,7 +400,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         db.save_search(Config.DB_PATH, chat_id, s)
         await q.edit_message_text(
             TEXT[selected]["language_saved"] + "\n\n" + TEXT[selected]["filters_intro"] + "\n\n" + summary(s),
-            parse_mode="Markdown",
+            parse_mode="HTML",
             reply_markup=main_keyboard(s),
         )
         return
@@ -440,17 +414,30 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_language(q.message)
         return
     if q.data == "show_filters":
-        await q.message.reply_text(summary(s), parse_mode="Markdown", reply_markup=main_keyboard(s))
+        await q.message.reply_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
         return
     if q.data == "toggle_monitoring":
         s["active"] = not s["active"]
         db.save_search(Config.DB_PATH, chat_id, s)
-        await q.edit_message_text(summary(s), parse_mode="Markdown", reply_markup=main_keyboard(s))
+        await q.edit_message_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
         return
     if q.data == "clear":
         s = default_search(chat_id, s["language"])
         db.save_search(Config.DB_PATH, chat_id, s)
         await q.edit_message_text(t(s, "nothing_to_clear"), reply_markup=main_keyboard(s))
+        return
+    if q.data.startswith("publication_"):
+        try:
+            publication_value = int(q.data.split("_", 1)[1])
+            if publication_value not in (0, 1, 3, 5, 10, 30):
+                raise ValueError
+        except ValueError:
+            await q.message.reply_text(t(s, "invalid"))
+            return
+        context.user_data.pop("pending_filter", None)
+        s["publication_days"] = publication_value
+        db.save_search(Config.DB_PATH, chat_id, s)
+        await q.edit_message_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
         return
 
     action_map = {
@@ -523,7 +510,7 @@ async def text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def build_application(cfg):
     app = Application.builder().token(cfg.TELEGRAM_BOT_TOKEN).build()
     handlers = {
-        "start": start, "help": help_command, "filters": filters_command, "status": filters_command,
+        "start": start, "help": help_command, "filters": filters_command, "status": status_command,
         "language": language_command, "price": price, "sqm": sqm, "rooms": rooms, "bedrooms": bedrooms,
         "year": year, "city": city, "type": type_command, "energy": energy, "radius": radius,
         "posted": posted, "clear": clear, "on": on, "off": off, "link": link,

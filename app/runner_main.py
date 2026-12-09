@@ -5,16 +5,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from app import db, funda, notifier, runtime_status, status_notifier
-import app.bot as bot_module
 from app.bot import build_application
 from app.config import Config
 from app.test_bot import register as register_test_handler
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger("runner")
-
-# Keep the Telegram /link command and the live monitor on exactly one Funda URL builder.
-bot_module.build_funda_link = funda.build_funda_link
 
 
 @dataclass
