@@ -14,11 +14,22 @@ The bot runs as a single lightweight Docker container with SQLite (WAL mode) on 
 
 - **Install Beta v2.0** (`ghcr.io/swegu/fundabot_estates_beta:latest`, container `funda-koop-bot-beta`, dir `./fundabot_estates_beta`):
   ```bash
+  # Public repo:
   curl -fsSL https://raw.githubusercontent.com/Swegu/fundabot_estates/beta/setup.sh | bash
+
+  # Private repo (using GitHub CLI):
+  gh api -H "Accept: application/vnd.github.raw" repos/Swegu/fundabot_estates/contents/setup.sh?ref=beta | bash
+
+  # Private repo (using a Personal Access Token):
+  curl -fsSL -H "Authorization: token $GITHUB_TOKEN" https://raw.githubusercontent.com/Swegu/fundabot_estates/beta/setup.sh | bash
   ```
 - **Install Stable** (`ghcr.io/swegu/fundabot_estates:latest`, container `funda-koop-bot`, dir `./fundabot_estates`):
   ```bash
+  # Public repo:
   curl -fsSL https://raw.githubusercontent.com/Swegu/fundabot_estates/main/setup.sh | bash
+
+  # Private repo (using GitHub CLI):
+  gh api -H "Accept: application/vnd.github.raw" repos/Swegu/fundabot_estates/contents/setup.sh?ref=main | bash
   ```
 
 **Before running the command, you only need:**

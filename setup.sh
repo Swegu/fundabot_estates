@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_RAW_BASE="https://raw.githubusercontent.com/Swegu/fundabot_estates/beta"
 IMAGE="ghcr.io/swegu/fundabot_estates_beta:latest"
 SERVICE_NAME="funda-koop-bot-beta"
 
@@ -51,11 +50,21 @@ mkdir -p "$INSTALL_DIR/data"
 chmod 777 "$INSTALL_DIR/data"
 cd "$INSTALL_DIR"
 
-# 3. Download docker-compose.yml (or keep existing if already in repo)
+# 3. Write docker-compose.yml inline (self-contained, works on private repos too)
 if [[ ! -f docker-compose.yml ]]; then
   echo ""
-  echo "Downloading beta docker-compose.yml..."
-  curl -fsSL "$REPO_RAW_BASE/docker-compose.yml" -o docker-compose.yml
+  echo "Creating docker-compose.yml..."
+  cat > docker-compose.yml <<EOF
+services:
+  ${SERVICE_NAME}:
+    image: ${IMAGE}
+    container_name: ${SERVICE_NAME}
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+EOF
 fi
 
 # 4. Interactive configuration for .env
