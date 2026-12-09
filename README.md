@@ -12,6 +12,7 @@ The search client fetches Funda's public koop search pages using `curl_cffi` and
 
 ```env
 TELEGRAM_BOT_TOKEN=your_bot_token
+ALLOWED_CHAT_IDS=
 DB_PATH=/data/funda-koop.sqlite3
 POLL_INTERVAL_SECONDS=600
 MAX_SEARCH_PAGES=2
@@ -20,6 +21,8 @@ TEST_MODE=false
 FUNDA_BACKOFF_BASE_SECONDS=60
 FUNDA_BACKOFF_MAX_SECONDS=1800
 ```
+
+`ALLOWED_CHAT_IDS` (optional) takes a comma-separated list of Telegram chat IDs allowed to use the bot and be polled. Leave empty to allow all chats.
 
 `POLL_INTERVAL_SECONDS=600` checks each active search about every 10 minutes.
 

@@ -1,11 +1,22 @@
 import html
+import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler
+from telegram.ext import (
+    Application,
+    ApplicationHandlerStop,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    TypeHandler,
+)
 from telegram.ext import filters as tg_filters
 
 from app import db, runtime_status
 from app.funda import build_funda_link
+
+logger = logging.getLogger("bot")
 
 TEXT = {
     "en": {
@@ -511,9 +522,21 @@ async def text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(t(s, "saved"), reply_markup=main_keyboard(s))
 
 
+async def enforce_allowlist(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    cfg = context.bot_data["cfg"]
+    chat = update.effective_chat
+    if chat is None or cfg.is_chat_allowed(chat.id):
+        return
+    logger.warning("Blocked unauthorized Telegram chat %s", chat.id)
+    if update.callback_query:
+        await update.callback_query.answer("Unauthorized.", show_alert=True)
+    raise ApplicationHandlerStop
+
+
 def build_application(cfg):
     app = Application.builder().token(cfg.TELEGRAM_BOT_TOKEN).build()
     app.bot_data["cfg"] = cfg
+    app.add_handler(TypeHandler(Update, enforce_allowlist), group=-1)
     handlers = {
         "start": start, "help": help_command, "filters": filters_command, "status": status_command,
         "language": language_command, "price": price, "sqm": sqm, "rooms": rooms, "bedrooms": bedrooms,

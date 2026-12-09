@@ -89,7 +89,11 @@ def monitor(cfg):
 
     while True:
         now = time.monotonic()
-        searches = [s for s in db.get_active_searches(cfg.DB_PATH) if s.get("language") in ("nl", "en")]
+        searches = [
+            s
+            for s in db.get_active_searches(cfg.DB_PATH)
+            if s.get("language") in ("nl", "en") and cfg.is_chat_allowed(s["chat_id"])
+        ]
         if not searches:
             time.sleep(cfg.POLL_INTERVAL_SECONDS)
             continue
