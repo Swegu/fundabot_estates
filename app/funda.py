@@ -63,15 +63,20 @@ def _range_value(minimum, maximum) -> str | None:
     return f"{low}-{high}"
 
 
-def _construction_period(search: dict) -> str | None:
+def _construction_periods(search: dict) -> list[str]:
     minimum = int(search.get("min_year") or 0)
     maximum = int(search.get("max_year") or 0)
     if not minimum and not maximum:
-        return None
-    for period, period_min, period_max in _CONSTRUCTION_PERIODS:
-        if minimum == period_min and (maximum == period_max or (period == "after_2020" and maximum == 0)):
-            return period
-    return None
+        return []
+    low = minimum or 0
+    high = maximum or 9999
+    if low > high:
+        return []
+    return [
+        period
+        for period, period_min, period_max in _CONSTRUCTION_PERIODS
+        if period_max >= low and period_min <= high
+    ]
 
 
 def build_funda_link(search: dict) -> str:
@@ -104,9 +109,13 @@ def build_funda_link(search: dict) -> str:
     if energy_labels:
         params.append(("energy_label", energy_labels[0] if len(energy_labels) == 1 else _funda_json_array(energy_labels)))
 
-    construction_period = search.get("construction_period") or _construction_period(search)
-    if construction_period:
-        params.append(("construction_period", str(construction_period)))
+    explicit_period = search.get("construction_period")
+    if explicit_period:
+        params.append(("construction_period", str(explicit_period)))
+    else:
+        periods = _construction_periods(search)
+        if periods:
+            params.append(("construction_period", periods[0] if len(periods) == 1 else _funda_json_array(periods)))
 
     publication_days = int(search.get("publication_days") or 0)
     if publication_days:
