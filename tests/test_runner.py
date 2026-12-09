@@ -27,6 +27,19 @@ def test_format_delay():
     assert runner_main._format_delay(7200) == "2 hours"
 
 
+def test_quiet_hours_daytime_and_overnight():
+    from datetime import UTC, datetime
+
+    overnight = {"quiet_start": "22:30", "quiet_end": "07:30"}
+    assert runner_main.is_in_quiet_hours(overnight, datetime(2026, 1, 1, 23, 0, tzinfo=UTC)) is True
+    assert runner_main.is_in_quiet_hours(overnight, datetime(2026, 1, 1, 6, 45, tzinfo=UTC)) is True
+    assert runner_main.is_in_quiet_hours(overnight, datetime(2026, 1, 1, 12, 0, tzinfo=UTC)) is False
+
+    daytime = {"quiet_start": "09:00", "quiet_end": "17:00"}
+    assert runner_main.is_in_quiet_hours(daytime, datetime(2026, 1, 1, 10, 0, tzinfo=UTC)) is True
+    assert runner_main.is_in_quiet_hours(daytime, datetime(2026, 1, 1, 18, 0, tzinfo=UTC)) is False
+
+
 def test_process_listings_leaves_failed_notification_unseen(tmp_path, monkeypatch):
     db_path = str(tmp_path / "funda.sqlite3")
     db.init(db_path)

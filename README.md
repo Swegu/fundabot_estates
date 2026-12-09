@@ -1,12 +1,19 @@
-# Funda Koop Bot
+# Funda Koop Bot v2.0
 
 # **If anybody ever reads this, keep in mind this project is pure AI Slop with 0 development knowledge. It is made and meant for own use**
 
-A Funda-only property monitoring bot for Telegram. It searches **Funda koop (buy) listings** and sends a Telegram notification when a new matching listing appears.
+A Funda-only property monitoring bot for Telegram with an optional embedded Web Dashboard. It searches **Funda koop (buy) listings**, tracks price drops and watched favorites, and sends rich Telegram notifications when matching homes appear or drop in price.
 
-The bot runs as one Docker container with SQLite. Search settings are stored in SQLite and controlled from Telegram. The interface supports English and Dutch, guided emoji-button configuration, per-chat filters, per-chat seen state, test mode, and Funda failure backoff.
+The bot runs as a single lightweight Docker container with SQLite (WAL mode) on a unified `asyncio` event loop.
 
-The search client fetches Funda's public koop search pages using `curl_cffi` and parses listing metadata with `BeautifulSoup`; supported filters include location, price, living area, rooms, bedrooms, property type, energy label, construction year, publication date, and radius. Already-seen listing URLs are skipped before fetching detail pages to minimize requests.
+## What's New in v2.0
+
+- **Multiple named searches per chat** (`/searches`) with seamless zero-data-loss migration of existing v1 databases into `Default`
+- **Async-first scheduler & persistent backoff state** in SQLite (`JobQueue` + `curl_cffi.requests.AsyncSession`) that survives container restarts
+- **Hybrid price-drop & status tracking**: detects price drops and back-on-market changes from search result cards at **0 extra requests**, plus periodic detail re-checks (every 6h) for **⭐ watched favorites**
+- **Rich photo alerts & interactive buttons**: hero photo cards (`sendPhoto` with text fallback), `[Search Name]` tags, price/m², rooms/bedrooms, energy label, construction year, and inline `[🔗 Funda]` `[🗺 Map]` `[⭐ Watch]` `[👎 Mute]` buttons
+- **Quiet hours & daily digest**: `/quiet 22:30 07:30`, `/digest 08:00`, and per-search instant vs. digest delivery toggle
+- **Embedded two-way Web Dashboard** (opt-in via `WEB_PORT`): full search filter CRUD, interactive OpenStreetMap/Leaflet map, searchable listings table, price history timeline, favorites/muted management, and live scraper health
 
 ## Configure `.env`
 
@@ -15,22 +22,18 @@ TELEGRAM_BOT_TOKEN=your_bot_token
 ALLOWED_CHAT_IDS=
 DB_PATH=/data/funda-koop.sqlite3
 POLL_INTERVAL_SECONDS=600
+FAVORITES_CHECK_INTERVAL_SECONDS=21600
 MAX_SEARCH_PAGES=2
 NOTIFY_ON_FIRST_RUN=false
 TEST_MODE=false
 FUNDA_BACKOFF_BASE_SECONDS=60
 FUNDA_BACKOFF_MAX_SECONDS=1800
+
+# Optional Embedded Web Dashboard (0 = disabled)
+WEB_HOST=0.0.0.0
+WEB_PORT=0
+WEB_PASSWORD=
 ```
-
-`ALLOWED_CHAT_IDS` (optional) takes a comma-separated list of Telegram chat IDs allowed to use the bot and be polled. Leave empty to allow all chats.
-
-`POLL_INTERVAL_SECONDS=600` checks each active search about every 10 minutes.
-
-`MAX_SEARCH_PAGES=2` limits each search to two Funda result pages per normal polling cycle.
-
-Funda failures use exponential backoff starting at 60 seconds and capped at 30 minutes. Backoff is tracked independently per Telegram search.
-
-`TEST_MODE=true` disables live Funda polling and makes `/test` run against synthetic listings from `app/test_data.py` for offline end-to-end filter/notification testing.
 
 ## Start
 
@@ -39,70 +42,35 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-The Docker image (`ghcr.io/swegu/fundabot_estates:latest`) starts one production entry point:
+To enable the Web Dashboard, set `WEB_PORT=8080` and `WEB_PASSWORD=your_password` in `.env` and uncomment the `ports:` mapping in `docker-compose.yml`.
+
+## Telegram Commands
 
 ```text
-python -u -m app.runner_main
+/start       Open main menu / choose language
+/searches    Switch, create, rename, or delete named searches
+/filters     Show current search filters
+/check       Check Funda now for the active search
+/favorites   View watched favorites and price changes
+/status      Show persisted scraper health & queue status
+/quiet       Set quiet hours (e.g. /quiet 22:30 07:30 or /quiet off)
+/digest      Set daily digest delivery time (e.g. /digest 08:00)
+/price       Set price range (supports 300k 500k or 300.000 500.000)
+/sqm         Set living area range
+/rooms       Set rooms range
+/bedrooms    Set bedrooms range
+/year        Set construction year range
+/city        Set cities (e.g. /city Rotterdam+Utrecht)
+/type        Set property types (e.g. /type house+apartment)
+/energy      Set energy labels (e.g. /energy A+B+C)
+/radius      Set search radius in km
+/posted      Set posted within days
+/on / /off   Start or pause monitoring for the active search
+/clear       Clear filters for the active search
+/link        Get Funda search URL
+/test        Test current filters (offline synthetic data in TEST_MODE=true)
+/diagnose    Inspect raw HTTP responses from Funda
 ```
-
-## Telegram UX
-
-Send `/start`.
-
-After that, the bot shows a guided button interface with:
-- Interactive inline pickers for **radius**, **property type** (multi-select), **energy label** (multi-select), and **posted within**
-- Cancel buttons on prompts and confirmation before clearing all filters
-- Quick-action buttons for **Check now** (`/check`), **Status** (`/status`), and **Funda link** (`/link`)
-- Flexible range input supporting shorthand like `/price 300k 500k` or `/price 300.000 500.000`
-- Rich listing alerts showing price, price per m², living area, rooms/bedrooms, energy label, construction year, and a direct **View on Funda** button
-- Automatic Telegram `/` command menu registration on startup
-
-The commands remain available for power users:
-
-```text
-/filters
-/check
-/status
-/language
-/price 300k 500k
-/sqm 80 150
-/rooms 3 6
-/bedrooms 2 4
-/year 1990 2026
-/city Rotterdam+Utrecht
-/type house+apartment
-/energy A+B+C
-/radius 10
-/posted 3
-/on
-/off
-/clear
-/link
-/test
-/diagnose
-```
-
-## Test mode
-
-Set:
-
-```env
-TEST_MODE=true
-```
-
-Then use `/test`. Live Funda requests are disabled in this mode. The synthetic test data exercises filter matching, notification delivery, and duplicate/seen-listing handling. Use `/diagnose` to inspect raw HTTP responses from Funda when troubleshooting connectivity or bot blocks.
-
-Return to production with:
-
-```env
-TEST_MODE=false
-```
-
-## Monitoring behavior
-
-For every active Telegram search, the monitor builds a Funda **koop** search, requests the configured number of pages, skips detail fetches for already-seen URLs, tracks seen listings per chat in SQLite (WAL mode), and sends notifications for new matches.
-
-Failures do not stop the bot. Each search gets its own exponential retry schedule. A successful search resets its failure state and sends a recovery message when it previously failed. Use `/status` at any time to inspect live health, last success, next scheduled run, and any recent errors.
 
 ## Project structure
 
@@ -115,20 +83,17 @@ fundabot_estates/
 ├── .env.example
 ├── app/
 │   ├── __init__.py
-│   ├── bot.py              # Single production Telegram UI
+│   ├── bot.py              # Telegram UI, multi-search switcher, interactive actions
 │   ├── config.py           # Environment configuration
-│   ├── db.py               # SQLite storage and migrations
-│   ├── funda.py            # Funda website scraping integration
-│   ├── notifier.py         # New-listing notifications
+│   ├── db.py               # SQLite v2 schema, v1->v2 migration, CRUD & history
+│   ├── funda.py            # Async & sync Funda website scraping + card parsing
+│   ├── notifier.py         # Hero photo alerts, price-drop cards, action buttons
 │   ├── status_notifier.py  # Startup/error/recovery messages
-│   ├── runtime_status.py   # In-memory search health state
-│   ├── runner_main.py      # Single production monitor + Telegram entry point
+│   ├── runtime_status.py   # In-memory health mirror
+│   ├── runner_main.py      # Async JobQueue scheduler + embedded web server
+│   ├── web.py              # Opt-in FastAPI two-way admin REST API
+│   ├── dashboard.html      # Single-file Leaflet map & admin UI
 │   ├── test_bot.py         # /test and /diagnose handlers
 │   └── test_data.py        # Synthetic listings for test mode
 └── tests/                  # Offline pytest unit test suite
 ```
-
-## Notes
-
-- The project is intentionally limited to **Funda** and **koop** listings.
-- Funda's public HTML structure and bot protections can change over time.
