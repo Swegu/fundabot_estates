@@ -5,10 +5,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 
+def _parse_chat_ids(raw: str) -> frozenset[str]:
+    return frozenset(part.strip() for part in raw.replace(" ", ",").split(",") if part.strip())
+
+
 @dataclass(frozen=True)
 class Config:
     # Telegram
     TELEGRAM_BOT_TOKEN: str
+    ALLOWED_CHAT_IDS: frozenset[str] = frozenset()
 
     # Runtime
     DB_PATH: str = "/data/funda-koop.sqlite3"
@@ -20,6 +25,9 @@ class Config:
     # Funda failure backoff
     FUNDA_BACKOFF_BASE_SECONDS: int = 60
     FUNDA_BACKOFF_MAX_SECONDS: int = 1800
+
+    def is_chat_allowed(self, chat_id: int | str) -> bool:
+        return not self.ALLOWED_CHAT_IDS or str(chat_id) in self.ALLOWED_CHAT_IDS
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Config:
@@ -42,6 +50,7 @@ class Config:
 
         return cls(
             TELEGRAM_BOT_TOKEN=token,
+            ALLOWED_CHAT_IDS=_parse_chat_ids(source.get("ALLOWED_CHAT_IDS", "")),
             DB_PATH=source.get("DB_PATH", "/data/funda-koop.sqlite3"),
             POLL_INTERVAL_SECONDS=poll_interval,
             NOTIFY_ON_FIRST_RUN=source.get("NOTIFY_ON_FIRST_RUN", "false").lower() == "true",
