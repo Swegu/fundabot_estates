@@ -1,7 +1,8 @@
-"""Funda koop search using the public website."""
+"""Funda koop search using the public website (sync and async)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -22,6 +23,7 @@ RESULTS_PER_PAGE = 15
 IMPERSONATE = os.environ.get("FUNDA_IMPERSONATE", "safari2601")
 TRANSIENT_RETRIES = 2
 TRANSIENT_RETRY_DELAY = 1.5
+ASYNC_DETAIL_CONCURRENCY = 3
 
 _HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -150,6 +152,16 @@ def _prime_session(session, timeout: int) -> None:
         raise FundaFetchError(f"Got a non-OK status code priming the Funda session: {prime.status_code}")
 
 
+async def _prime_session_async(session, timeout: int) -> None:
+    prime = await session.get(
+        "https://www.funda.nl/",
+        headers={"Accept-Language": _HEADERS["Accept-Language"]},
+        timeout=timeout,
+    )
+    if prime.status_code != 200:
+        raise FundaFetchError(f"Got a non-OK status code priming the Funda session: {prime.status_code}")
+
+
 def _fetch_with_session(session, url: str, timeout: int = 30) -> str:
     last_error = None
     for attempt in range(1, TRANSIENT_RETRIES + 1):
@@ -172,6 +184,28 @@ def _fetch_with_session(session, url: str, timeout: int = 30) -> str:
     raise FundaFetchError(f"Funda request failed for {url}: {last_error}") from last_error
 
 
+async def _fetch_with_session_async(session, url: str, timeout: int = 30) -> str:
+    last_error = None
+    for attempt in range(1, TRANSIENT_RETRIES + 1):
+        try:
+            response = await session.get(url, headers=_HEADERS, timeout=timeout, allow_redirects=True)
+            if response.ok and not _looks_blocked(response.text, response.status_code):
+                logger.info("Funda async GET %s -> %s (impersonate=%s)", response.url, response.status_code, IMPERSONATE)
+                return response.text
+            if _looks_blocked(response.text, response.status_code):
+                raise FundaFetchError(
+                    f"Funda returned HTTP {response.status_code} or a bot/challenge page for {url}"
+                )
+            last_error = FundaFetchError(f"Funda returned HTTP {response.status_code} for {url}")
+        except FundaFetchError:
+            raise
+        except Exception as exc:
+            last_error = exc
+        if attempt < TRANSIENT_RETRIES:
+            await asyncio.sleep(TRANSIENT_RETRY_DELAY * attempt)
+    raise FundaFetchError(f"Funda request failed for {url}: {last_error}") from last_error
+
+
 def _fetch(url: str, timeout: int = 30) -> str:
     with requests.Session(impersonate=IMPERSONATE) as session:
         _prime_session(session, timeout)
@@ -190,6 +224,20 @@ def _json_ld_blocks(html: str) -> list[object]:
         except json.JSONDecodeError:
             continue
     return blocks
+
+
+def _clean_funda_url(url: str) -> str | None:
+    if url.startswith("/"):
+        url = "https://www.funda.nl" + url
+    elif url.startswith("//"):
+        url = "https:" + url
+    parsed = urlparse(url)
+    if parsed.netloc not in {"www.funda.nl", "funda.nl"}:
+        return None
+    clean = url.split("#", 1)[0]
+    if "/detail/koop/" not in clean:
+        return None
+    return clean
 
 
 def _result_urls(html: str) -> list[str]:
@@ -218,24 +266,43 @@ def _result_urls(html: str) -> list[str]:
                     candidates.append(str(item["url"]))
 
     if not candidates:
-        candidates.extend(re.findall(r'href=[\"\']([^\"\']*/detail/koop/[^\"\']+)[\"\']', html, flags=re.I))
+        candidates.extend(re.findall(r'href=[\"\']([^\"\']*/detail/koop/[^\"\']+)[\"\']', html, flags=re.IGNORECASE))
 
     seen: set[str] = set()
     result: list[str] = []
     for url in candidates:
-        if url.startswith("/"):
-            url = "https://www.funda.nl" + url
-        elif url.startswith("//"):
-            url = "https:" + url
-        parsed = urlparse(url)
-        if parsed.netloc not in {"www.funda.nl", "funda.nl"}:
-            continue
-        clean = url.split("#", 1)[0]
-        if "/detail/koop/" not in clean or clean in seen:
+        clean = _clean_funda_url(url)
+        if not clean or clean in seen:
             continue
         seen.add(clean)
         result.append(clean)
     return result
+
+
+def _extract_cards(html: str) -> dict[str, dict]:
+    """Best-effort extraction of price & status from search result cards (0 extra HTTP requests)."""
+    soup = BeautifulSoup(html, "html.parser")
+    cards: dict[str, dict] = {}
+    for link in soup.find_all("a", href=re.compile(r"/detail/koop/", re.IGNORECASE)):
+        clean = _clean_funda_url(link.get("href", ""))
+        if not clean:
+            continue
+        norm = _normalize_url(clean)
+        if norm in cards:
+            continue
+        container = link.find_parent(["div", "article", "li"]) or link
+        text = " ".join(container.stripped_strings)
+        price_match = re.search(r"€\s*([0-9][0-9.]+)", text)
+        price = _money_value(price_match.group(1)) if price_match else 0
+        lower = text.lower()
+        status = "available"
+        if "verkocht onder voorbehoud" in lower or "onder bod" in lower:
+            status = "under_offer"
+        elif "verkocht" in lower:
+            status = "sold"
+        if price > 0 or status != "available":
+            cards[norm] = {"url": clean, "price": price, "status": status}
+    return cards
 
 
 def _first_product(blocks: list[object]) -> dict | None:
@@ -314,6 +381,43 @@ def _parse_year(value: str | None) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def _extract_photo_url(product: dict, html: str) -> str:
+    image = product.get("image")
+    if isinstance(image, str) and image.startswith("http"):
+        return image
+    if isinstance(image, list) and image:
+        first = image[0]
+        if isinstance(first, str) and first.startswith("http"):
+            return first
+        if isinstance(first, dict) and isinstance(first.get("url"), str):
+            return first["url"]
+    if isinstance(image, dict) and isinstance(image.get("url"), str):
+        return image["url"]
+    og_match = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', html, re.IGNORECASE)
+    return og_match.group(1) if og_match else ""
+
+
+def _parse_status(dl_values: dict[str, str]) -> str:
+    raw = (dl_values.get("Status") or "").lower()
+    if "onder bod" in raw or "voorbehoud" in raw:
+        return "under_offer"
+    if "verkocht" in raw:
+        return "sold"
+    return "available"
+
+
+def _extract_geo(product: dict) -> tuple[float | None, float | None]:
+    geo = product.get("geo")
+    if isinstance(geo, dict):
+        try:
+            lat = float(geo["latitude"]) if geo.get("latitude") is not None else None
+            lon = float(geo["longitude"]) if geo.get("longitude") is not None else None
+            return lat, lon
+        except (ValueError, TypeError):
+            return None, None
+    return None, None
+
+
 def _clean_detail(html: str, url: str) -> dict:
     product = _first_product(_json_ld_blocks(html))
     if not product:
@@ -322,6 +426,8 @@ def _clean_detail(html: str, url: str) -> dict:
     address = product.get("address") or {}
     street = str(address.get("streetAddress") or "").strip()
     city = str(address.get("addressLocality") or "").strip()
+    postcode = str(address.get("postalCode") or "").strip()
+    neighborhood = str(address.get("addressRegion") or "").strip()
     price = _money_value(product.get("offers"))
 
     dl_values = _extract_dl_values(html)
@@ -332,6 +438,9 @@ def _clean_detail(html: str, url: str) -> dict:
     rooms, bedrooms = _parse_rooms_and_bedrooms(dl_values.get("Aantal kamers"))
     energy_label = _parse_energy_label(dl_values.get("Energielabel"))
     year = _parse_year(dl_values.get("Bouwjaar"))
+    photo_url = _extract_photo_url(product, html)
+    lat, lon = _extract_geo(product)
+    status = _parse_status(dl_values)
 
     if not street or not city or price <= 0:
         raise FundaFetchError(f"Incomplete Funda listing data for {url}")
@@ -343,6 +452,10 @@ def _clean_detail(html: str, url: str) -> dict:
         "sqm": sqm,
         "url": str(product.get("url") or url),
     }
+    if postcode:
+        listing["postcode"] = postcode
+    if neighborhood:
+        listing["neighborhood"] = neighborhood
     if rooms is not None:
         listing["rooms"] = rooms
     if bedrooms is not None:
@@ -351,6 +464,13 @@ def _clean_detail(html: str, url: str) -> dict:
         listing["energy_label"] = energy_label
     if year is not None:
         listing["year"] = year
+    if photo_url:
+        listing["photo_url"] = photo_url
+    if lat is not None and lon is not None:
+        listing["lat"] = lat
+        listing["lon"] = lon
+    if status != "available":
+        listing["status"] = status
     return listing
 
 
@@ -464,3 +584,113 @@ def search(search: dict, max_pages: int = 3, skip_urls: Iterable[str] | None = N
                     known_urls.add(norm)
                     all_results.append(listing)
     return all_results
+
+
+async def _search_one_location_async(
+    session,
+    search_cfg: dict,
+    location: str,
+    max_pages: int,
+    known_urls: set[str],
+    sem: asyncio.Semaphore,
+) -> tuple[list[dict], dict[str, dict]]:
+    local_search = dict(search_cfg)
+    local_search["cities"] = [location]
+    search_url = build_funda_link(local_search)
+    logger.info("Funda async search: %s", search_url)
+
+    results: list[dict] = []
+    cards: dict[str, dict] = {}
+    seen_urls: set[str] = set()
+
+    for page in range(1, max_pages + 1):
+        page_url = search_url
+        if page > 1:
+            page_url += "&" if "?" in page_url else "?"
+            page_url += urlencode({"search_result": page})
+
+        html = await _fetch_with_session_async(session, page_url)
+        detail_urls = _extract_page(page_url, html)
+        cards.update(_extract_cards(html))
+
+        if not detail_urls:
+            break
+
+        to_fetch: list[str] = []
+        skipped = 0
+        for detail_url in detail_urls:
+            norm = _normalize_url(detail_url)
+            if norm in seen_urls or norm in known_urls:
+                skipped += 1
+                continue
+            seen_urls.add(norm)
+            to_fetch.append(detail_url)
+
+        async def _fetch_one(u: str) -> dict | None:
+            async with sem:
+                try:
+                    detail_html = await _fetch_with_session_async(session, u)
+                    return _clean_detail(detail_html, u)
+                except Exception as exc:
+                    logger.warning("Skipping Funda listing %s: %s", u, exc)
+                    return None
+
+        fetched_items = await asyncio.gather(*(_fetch_one(u) for u in to_fetch))
+        results.extend(item for item in fetched_items if item is not None)
+
+        logger.info(
+            "Funda async page=%s location=%s listings=%s fetched=%s skipped_seen=%s",
+            page,
+            location,
+            len(detail_urls),
+            len(to_fetch),
+            skipped,
+        )
+
+        if len(detail_urls) < RESULTS_PER_PAGE:
+            break
+
+    return results, cards
+
+
+async def search_async(
+    search_cfg: dict,
+    max_pages: int = 3,
+    skip_urls: Iterable[str] | None = None,
+) -> tuple[list[dict], dict[str, dict]]:
+    """Async search returning (new_listings, card_summaries_by_normalized_url)."""
+    locations = [str(city).strip().lower() for city in (search_cfg.get("cities") or []) if str(city).strip()]
+    if not locations:
+        locations = [""]
+
+    radius = int(search_cfg.get("radius_km") or 0)
+    if radius and len(locations) != 1:
+        raise ValueError("Funda radius search requires exactly one location")
+
+    known_urls = {_normalize_url(u) for u in (skip_urls or ())}
+    sem = asyncio.Semaphore(ASYNC_DETAIL_CONCURRENCY)
+    all_results: list[dict] = []
+    all_cards: dict[str, dict] = {}
+    seen_urls: set[str] = set()
+
+    async with requests.AsyncSession(impersonate=IMPERSONATE) as session:
+        await _prime_session_async(session, 30)
+        for location in locations:
+            listings, cards = await _search_one_location_async(session, search_cfg, location, max_pages, known_urls, sem)
+            all_cards.update(cards)
+            for listing in listings:
+                norm = _normalize_url(listing["url"])
+                if norm not in seen_urls:
+                    seen_urls.add(norm)
+                    known_urls.add(norm)
+                    all_results.append(listing)
+
+    return all_results, all_cards
+
+
+async def fetch_detail_async(url: str, timeout: int = 30) -> dict:
+    """Fetch and parse a single Funda detail page asynchronously (used for watched favorites)."""
+    async with requests.AsyncSession(impersonate=IMPERSONATE) as session:
+        await _prime_session_async(session, timeout)
+        html = await _fetch_with_session_async(session, url, timeout=timeout)
+        return _clean_detail(html, url)
