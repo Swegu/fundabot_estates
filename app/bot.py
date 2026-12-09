@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import html
 import logging
@@ -31,13 +33,17 @@ ENERGY_LABEL_OPTIONS = ("A++++", "A+++", "A++", "A+", "A", "B", "C", "D", "E", "
 
 BOT_COMMANDS = [
     BotCommand("start", "Open menu / choose language"),
+    BotCommand("searches", "Manage named searches"),
     BotCommand("filters", "Show current search filters"),
     BotCommand("check", "Check for new listings now"),
+    BotCommand("favorites", "Show watched favorite listings"),
     BotCommand("status", "Show monitoring health status"),
+    BotCommand("quiet", "Set quiet hours (e.g. /quiet 22:30 07:30)"),
+    BotCommand("digest", "Set daily digest time (e.g. /digest 08:00)"),
     BotCommand("link", "Get Funda search link"),
-    BotCommand("on", "Start monitoring"),
-    BotCommand("off", "Stop monitoring"),
-    BotCommand("clear", "Clear all filters"),
+    BotCommand("on", "Start monitoring current search"),
+    BotCommand("off", "Stop monitoring current search"),
+    BotCommand("clear", "Clear current search filters"),
     BotCommand("language", "Change language"),
     BotCommand("help", "Show all commands"),
 ]
@@ -62,16 +68,44 @@ TEXT = {
         "enter_energy": "Toggle energy labels below, or type them separated with + (e.g. A+B+C):",
         "enter_radius": "Choose search radius in km:",
         "enter_publication": "Choose posted within:",
+        "enter_search_name": "Enter a name for the new search (e.g. Utrecht House):",
+        "enter_rename": "Enter a new name for this search:",
         "invalid": "That value is not valid. Please try again.",
         "range_usage": "Use /{label} MIN MAX",
         "saved": "Filter updated.",
         "cancelled": "Cancelled.",
-        "confirm_clear_prompt": "Are you sure you want to clear all filters?",
+        "confirm_clear_prompt": "Are you sure you want to clear all filters for this search?",
         "confirm_clear_yes": "Yes, clear all",
+        "confirm_delete_prompt": "Delete search '{name}'? This removes its seen history.",
+        "confirm_delete_yes": "Yes, delete",
+        "cannot_delete_last": "You must keep at least one search. Use Clear filters instead.",
+        "search_deleted": "Search deleted.",
+        "search_created": "Created and switched to search '{name}'.",
+        "search_renamed": "Search renamed to '{name}'.",
+        "search_switched": "Switched to search '{name}'.",
+        "searches_button": "Searches",
+        "searches_title": "Your searches",
+        "new_search": "New search",
+        "rename_search": "Rename active",
+        "delete_search": "Delete active",
+        "favorites_button": "Favorites",
+        "favorites_title": "Watched favorites",
+        "favorites_empty": "No watched favorites yet. Tap ⭐ Watch on any listing alert to track price drops.",
+        "delivery_instant": "Alerts: Instant",
+        "delivery_digest": "Alerts: Daily digest",
+        "delivery_label": "Delivery",
+        "quiet_saved": "Quiet hours set to {start}–{end} UTC.",
+        "quiet_cleared": "Quiet hours disabled.",
+        "quiet_usage": "Use /quiet HH:MM HH:MM (UTC) or /quiet off",
+        "digest_saved": "Daily digest time set to {time} UTC.",
+        "digest_usage": "Use /digest HH:MM (UTC), e.g. /digest 08:00",
+        "watched_toast": "⭐ Watching for price drops!",
+        "unwatched_toast": "Removed from watched favorites.",
+        "muted_toast": "👎 Listing muted.",
         "monitor_started": "Monitoring started.",
         "monitor_stopped": "Monitoring stopped.",
         "nothing_to_clear": "Filters cleared.",
-        "help": "Use the buttons to configure your search. Commands are also available below:",
+        "help": "Use the buttons to configure your searches. Commands are also available below:",
         "link": "Funda search link:",
         "language_first": "Please choose a language first.",
         "status_button": "Status",
@@ -95,6 +129,8 @@ TEXT = {
         "status_results": "Last result count",
         "status_failures": "Consecutive failures",
         "status_last_error": "Last error",
+        "status_quiet": "Quiet hours",
+        "status_queued": "Queued alerts",
     },
     "nl": {
         "welcome": "Welkom bij de Funda koopbot.",
@@ -115,16 +151,44 @@ TEXT = {
         "enter_energy": "Selecteer energielabels hieronder, of typ ze met + (bijv. A+B+C):",
         "enter_radius": "Kies zoekstraal in km:",
         "enter_publication": "Kies aangeboden sinds:",
+        "enter_search_name": "Voer een naam in voor de nieuwe zoekopdracht (bijv. Utrecht Huis):",
+        "enter_rename": "Voer een nieuwe naam in voor deze zoekopdracht:",
         "invalid": "Deze waarde is niet geldig. Probeer opnieuw.",
         "range_usage": "Gebruik /{label} MIN MAX",
         "saved": "Filter bijgewerkt.",
         "cancelled": "Geannuleerd.",
-        "confirm_clear_prompt": "Weet je zeker dat je alle filters wilt wissen?",
+        "confirm_clear_prompt": "Weet je zeker dat je alle filters voor deze zoekopdracht wilt wissen?",
         "confirm_clear_yes": "Ja, wis alles",
+        "confirm_delete_prompt": "Zoekopdracht '{name}' verwijderen? Dit wist ook de geziene woningen.",
+        "confirm_delete_yes": "Ja, verwijder",
+        "cannot_delete_last": "Je moet minimaal één zoekopdracht behouden. Gebruik Filters wissen.",
+        "search_deleted": "Zoekopdracht verwijderd.",
+        "search_created": "Zoekopdracht '{name}' aangemaakt en geselecteerd.",
+        "search_renamed": "Zoekopdracht hernoemd naar '{name}'.",
+        "search_switched": "Gewisseld naar zoekopdracht '{name}'.",
+        "searches_button": "Zoekopdrachten",
+        "searches_title": "Jouw zoekopdrachten",
+        "new_search": "Nieuwe zoekopdracht",
+        "rename_search": "Hernoem actieve",
+        "delete_search": "Verwijder actieve",
+        "favorites_button": "Favorieten",
+        "favorites_title": "Gevolgde favorieten",
+        "favorites_empty": "Nog geen gevolgde favorieten. Tik op ⭐ Volgen bij een woningmelding om prijsdalingen te volgen.",
+        "delivery_instant": "Meldingen: Direct",
+        "delivery_digest": "Meldingen: Dagoverzicht",
+        "delivery_label": "Levering",
+        "quiet_saved": "Stille uren ingesteld op {start}–{end} UTC.",
+        "quiet_cleared": "Stille uren uitgeschakeld.",
+        "quiet_usage": "Gebruik /quiet HH:MM HH:MM (UTC) of /quiet off",
+        "digest_saved": "Dagoverzicht ingesteld op {time} UTC.",
+        "digest_usage": "Gebruik /digest HH:MM (UTC), bijv. /digest 08:00",
+        "watched_toast": "⭐ Volgen op prijsdalingen actief!",
+        "unwatched_toast": "Verwijderd uit gevolgde favorieten.",
+        "muted_toast": "👎 Woning gedempt.",
         "monitor_started": "Monitoring gestart.",
         "monitor_stopped": "Monitoring gestopt.",
         "nothing_to_clear": "Filters gewist.",
-        "help": "Gebruik de knoppen om je zoekopdracht in te stellen. Commando's zijn hieronder beschikbaar:",
+        "help": "Gebruik de knoppen om je zoekopdrachten in te stellen. Commando's staan hieronder:",
         "link": "Funda zoeklink:",
         "language_first": "Kies eerst een taal.",
         "status_button": "Status",
@@ -148,16 +212,19 @@ TEXT = {
         "status_results": "Laatste aantal woningen",
         "status_failures": "Opeenvolgende fouten",
         "status_last_error": "Laatste fout",
+        "status_quiet": "Stille uren",
+        "status_queued": "Wachtrij meldingen",
     },
 }
 
 
-def default_search(chat_id, language=""):
+def default_search(chat_id, language="", name="Default"):
     return {
-        "chat_id": str(chat_id), "language": language,
+        "chat_id": str(chat_id), "language": language, "name": name,
         "min_price": 0, "max_price": 0, "min_sqm": 0, "max_sqm": 0,
         "min_rooms": 0, "max_rooms": 0, "min_bedrooms": 0, "max_bedrooms": 0,
         "min_year": 0, "max_year": 0, "radius_km": 0, "publication_days": 0,
+        "delivery_mode": "instant",
         "cities": [], "object_types": [], "energy_labels": [], "active": False,
     }
 
@@ -199,6 +266,38 @@ def clear_confirm_keyboard(s):
             InlineKeyboardButton(f"❌ {t(s, 'cancel')}", callback_data="cancel_action"),
         ]
     ])
+
+
+def delete_confirm_keyboard(s):
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(f"🗑 {t(s, 'confirm_delete_yes')}", callback_data="confirm_delete_search"),
+            InlineKeyboardButton(f"❌ {t(s, 'cancel')}", callback_data="cancel_action"),
+        ]
+    ])
+
+
+def searches_keyboard(s: dict, all_searches: list[dict]):
+    active_id = s.get("id")
+    rows = []
+    for item in all_searches:
+        marker = "👉 " if item["id"] == active_id else ""
+        state_icon = "▶️" if item["active"] else "⏸"
+        rows.append([
+            InlineKeyboardButton(
+                f"{marker}{state_icon} {item['name']}",
+                callback_data=f"select_search:{item['id']}",
+            )
+        ])
+    rows.append([
+        InlineKeyboardButton(f"➕ {t(s, 'new_search')}", callback_data="new_search"),
+        InlineKeyboardButton(f"✏️ {t(s, 'rename_search')}", callback_data="rename_search"),
+    ])
+    rows.append([
+        InlineKeyboardButton(f"🗑 {t(s, 'delete_search')}", callback_data="delete_search"),
+        InlineKeyboardButton(f"🔙 {t(s, 'back')}", callback_data="picker_done"),
+    ])
+    return InlineKeyboardMarkup(rows)
 
 
 def radius_keyboard(s):
@@ -278,19 +377,22 @@ def publication_keyboard(s):
 
 
 def main_keyboard(s):
+    is_digest = s.get("delivery_mode") == "digest"
+    delivery_btn = f"📬 {t(s, 'delivery_digest')}" if is_digest else f"🔔 {t(s, 'delivery_instant')}"
     buttons = [
+        [InlineKeyboardButton(f"🗂 {t(s, 'searches_button')}", callback_data="show_searches"), InlineKeyboardButton(f"⭐ {t(s, 'favorites_button')}", callback_data="show_favorites")],
         [InlineKeyboardButton(f"📍 {t(s, 'location')}", callback_data="edit_city"), InlineKeyboardButton(f"💰 {t(s, 'price')}", callback_data="edit_price")],
         [InlineKeyboardButton(f"📐 {t(s, 'area')}", callback_data="edit_sqm"), InlineKeyboardButton(f"🚪 {t(s, 'rooms')}", callback_data="edit_rooms")],
         [InlineKeyboardButton(f"🛏 {t(s, 'bedrooms')}", callback_data="edit_bedrooms"), InlineKeyboardButton(f"🏗 {t(s, 'year')}", callback_data="edit_year")],
         [InlineKeyboardButton(f"🏡 {t(s, 'type')}", callback_data="edit_type"), InlineKeyboardButton(f"⚡ {t(s, 'energy')}", callback_data="edit_energy")],
         [InlineKeyboardButton(f"📏 {t(s, 'radius')}", callback_data="edit_radius"), InlineKeyboardButton(f"🕒 {t(s, 'publication')}", callback_data="edit_publication")],
-        [InlineKeyboardButton(f"⚙️ {t(s, 'filters')}", callback_data="show_filters"), InlineKeyboardButton(f"🧹 {t(s, 'clear')}", callback_data="clear")],
+        [InlineKeyboardButton(delivery_btn, callback_data="toggle_delivery"), InlineKeyboardButton(f"🧹 {t(s, 'clear')}", callback_data="clear")],
         [
             InlineKeyboardButton(f"🔄 {t(s, 'check_button')}", callback_data="check_now"),
             InlineKeyboardButton(f"📊 {t(s, 'status_button')}", callback_data="show_status"),
             InlineKeyboardButton(f"🔗 {t(s, 'link_button')}", callback_data="show_link"),
         ],
-        [InlineKeyboardButton(f"🌐 {t(s, 'change_language')}", callback_data="choose_language")],
+        [InlineKeyboardButton(f"⚙️ {t(s, 'filters')}", callback_data="show_filters"), InlineKeyboardButton(f"🌐 {t(s, 'change_language')}", callback_data="choose_language")],
         [
             InlineKeyboardButton(
                 f"{'⏸' if s['active'] else '▶️'} {t(s, 'stop_monitoring') if s['active'] else t(s, 'start_monitoring')}",
@@ -321,12 +423,14 @@ def publication_label(value, language):
 
 def summary(s):
     language = lang(s) or "en"
+    name = html.escape(s.get("name") or "Default")
     locations = html.escape(", ".join(s["cities"])) if s["cities"] else TEXT[language]["all_locations"]
     types = html.escape(", ".join(s["object_types"])) if s["object_types"] else TEXT[language]["all_types"]
     labels = html.escape(", ".join(s["energy_labels"])) if s["energy_labels"] else TEXT[language]["all_labels"]
     price = f"€{s['min_price']:,} – €{s['max_price']:,}".replace(",", ".") if s["min_price"] or s["max_price"] else TEXT[language]["no_limit"]
+    delivery = TEXT[language]["delivery_digest"] if s.get("delivery_mode") == "digest" else TEXT[language]["delivery_instant"]
     return (
-        f"🏠 <b>Funda {'property search' if language == 'en' else 'koop zoeken'}</b>\n\n"
+        f"🏠 <b>Funda {'property search' if language == 'en' else 'koop zoeken'} — {name}</b>\n\n"
         f"📍 {TEXT[language]['location']}: {locations}\n"
         f"📏 {TEXT[language]['radius']}: {fmt(s['radius_km'], ' km', language)}\n"
         f"💰 {TEXT[language]['price']}: {price}\n"
@@ -337,6 +441,7 @@ def summary(s):
         f"🏡 {TEXT[language]['type']}: {types}\n"
         f"⚡ {TEXT[language]['energy']}: {labels}\n"
         f"🕒 {TEXT[language]['publication']}: {publication_label(s.get('publication_days'), language)}\n"
+        f"🔔 {TEXT[language]['delivery_label']}: {delivery}\n"
         f"▶️ {TEXT[language]['monitoring']}: {TEXT[language]['on'] if s['active'] else TEXT[language]['off']}"
     )
 
@@ -344,6 +449,11 @@ def summary(s):
 def _fmt_timestamp(value, language: str) -> str:
     if not value:
         return TEXT[language]["none"]
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return value
     return value.strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
@@ -361,7 +471,7 @@ def status_summary(s: dict, status: dict) -> str:
     results_text = str(result_count) if result_count is not None else TEXT[language]["none"]
 
     lines = [
-        f"📊 <b>{TEXT[language]['status_title']}</b>",
+        f"📊 <b>{TEXT[language]['status_title']} — {html.escape(s.get('name') or 'Default')}</b>",
         "",
         f"▶️ {TEXT[language]['monitoring']}: {TEXT[language]['on'] if s['active'] else TEXT[language]['off']}",
         f"🔎 {TEXT[language]['status_health']}: {health}",
@@ -374,6 +484,23 @@ def status_summary(s: dict, status: dict) -> str:
     if status.get("last_error"):
         lines.append(f"❌ {TEXT[language]['status_last_error']}: {html.escape(str(status['last_error'])[:300])}")
     return "\n".join(lines)
+
+
+def _persisted_status_for_search(db_path: str, s: dict) -> dict:
+    if not s.get("id"):
+        return runtime_status.get(s["chat_id"])
+    st = db.get_search_state(db_path, s["id"])
+    if st["last_success_at"] or st["last_error"] or st["next_run_at"]:
+        funda_ok = False if st["was_failing"] else (True if st["last_success_at"] else None)
+        return {
+            "funda_ok": funda_ok,
+            "last_success": st["last_success_at"],
+            "next_run": st["next_run_at"],
+            "last_error": st["last_error"],
+            "failures": st["failures"],
+            "result_count": st["last_result_count"],
+        }
+    return runtime_status.get(s["chat_id"])
 
 
 def require_language(update, context):
@@ -403,12 +530,90 @@ async def filters_command(update, context):
     await update.message.reply_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
 
 
+async def searches_command(update, context):
+    s = require_language(update, context)
+    if not s:
+        await show_language(update.message); return
+    all_searches = db.list_searches(_db_path(context), update.effective_chat.id)
+    await update.message.reply_text(
+        f"🗂 <b>{t(s, 'searches_title')}</b>",
+        parse_mode="HTML",
+        reply_markup=searches_keyboard(s, all_searches),
+    )
+
+
+async def _send_favorites(message, db_path: str, chat_id: str, s: dict) -> None:
+    watched = db.get_watched_listings(db_path, chat_id)
+    if not watched:
+        await message.reply_text(t(s, "favorites_empty"), reply_markup=main_keyboard(s))
+        return
+    lines = [f"⭐ <b>{t(s, 'favorites_title')} ({len(watched)})</b>", ""]
+    for item in watched[:15]:
+        price_txt = f"€{item['price']:,}".replace(",", ".")
+        history = db.get_price_history(db_path, item["url"])
+        delta_txt = ""
+        if len(history) >= 2:
+            diff = history[-1]["price"] - history[0]["price"]
+            if diff != 0:
+                sign = "+" if diff > 0 else ""
+                delta_txt = f" ({sign}€{diff:,})".replace(",", ".")
+        lines.append(
+            f"• <a href=\"{html.escape(item['url'])}\">{html.escape(item['address'])}, {html.escape(item['city'])}</a> — {price_txt}{delta_txt}"
+        )
+    await message.reply_text("\n".join(lines), parse_mode="HTML", disable_web_page_preview=True, reply_markup=main_keyboard(s))
+
+
+async def favorites_command(update, context):
+    s = require_language(update, context)
+    if not s:
+        await show_language(update.message); return
+    await _send_favorites(update.message, _db_path(context), str(update.effective_chat.id), s)
+
+
 async def status_command(update, context):
     s = require_language(update, context)
     if not s:
         await show_language(update.message); return
-    status = runtime_status.get(update.effective_chat.id)
-    await update.message.reply_text(status_summary(s, status), parse_mode="HTML", reply_markup=main_keyboard(s))
+    db_path = _db_path(context)
+    chat_id = str(update.effective_chat.id)
+    status = _persisted_status_for_search(db_path, s)
+    chat = db.get_chat(db_path, chat_id) or {}
+    pending_count = len(db.list_pending_notifications(db_path, chat_id))
+    body = status_summary(s, status)
+    if chat.get("quiet_start") and chat.get("quiet_end"):
+        body += f"\n🌙 {t(s, 'status_quiet')}: {chat['quiet_start']}–{chat['quiet_end']} UTC"
+    if pending_count:
+        body += f"\n📬 {t(s, 'status_queued')}: {pending_count}"
+    await update.message.reply_text(body, parse_mode="HTML", reply_markup=main_keyboard(s))
+
+
+async def quiet_command(update, context):
+    s = require_language(update, context)
+    if not s:
+        await show_language(update.message); return
+    args = context.args or []
+    db_path = _db_path(context)
+    if len(args) == 1 and args[0].lower() in ("off", "none", "0"):
+        db.upsert_chat(db_path, update.effective_chat.id, quiet_start="", quiet_end="")
+        await update.message.reply_text(t(s, "quiet_cleared"), reply_markup=main_keyboard(s))
+        return
+    if len(args) != 2 or not all(re.fullmatch(r"\d{2}:\d{2}", a) for a in args):
+        await update.message.reply_text(t(s, "quiet_usage"))
+        return
+    db.upsert_chat(db_path, update.effective_chat.id, quiet_start=args[0], quiet_end=args[1])
+    await update.message.reply_text(t(s, "quiet_saved", start=args[0], end=args[1]), reply_markup=main_keyboard(s))
+
+
+async def digest_command(update, context):
+    s = require_language(update, context)
+    if not s:
+        await show_language(update.message); return
+    args = context.args or []
+    if len(args) != 1 or not re.fullmatch(r"\d{2}:\d{2}", args[0]):
+        await update.message.reply_text(t(s, "digest_usage"))
+        return
+    db.upsert_chat(_db_path(context), update.effective_chat.id, digest_time=args[0])
+    await update.message.reply_text(t(s, "digest_saved", time=args[0]), reply_markup=main_keyboard(s))
 
 
 async def help_command(update, context):
@@ -417,14 +622,15 @@ async def help_command(update, context):
         await show_language(update.message); return
     await update.message.reply_text(
         t(s, "help")
-        + "\n\n/city Rotterdam+Utrecht\n/price 300k 500k\n/sqm 80 150\n/rooms 3 6\n/bedrooms 2 4"
+        + "\n\n/searches\n/favorites\n/city Rotterdam+Utrecht\n/price 300k 500k\n/sqm 80 150\n/rooms 3 6\n/bedrooms 2 4"
         + "\n/year 1990 2026\n/type house+apartment\n/energy A+B+C\n/radius 10\n/posted 3"
-        + "\n/check\n/status\n/clear\n/on\n/off\n/link\n/test\n/diagnose"
+        + "\n/quiet 22:30 07:30\n/digest 08:00\n/check\n/status\n/clear\n/on\n/off\n/link\n/test\n/diagnose"
     )
 
 
-async def _run_check_for_chat(message, cfg, chat_id: str, s: dict) -> None:
+async def _run_check_for_chat(message, bot, cfg, chat_id: str, s: dict) -> None:
     language = lang(s) or "en"
+    search_id = s.get("id")
     await message.reply_text(t(s, "checking"))
 
     if cfg.TEST_MODE:
@@ -435,9 +641,21 @@ async def _run_check_for_chat(message, cfg, chat_id: str, s: dict) -> None:
         ]
     else:
         try:
-            known_urls = db.get_seen_urls_for_search(cfg.DB_PATH, chat_id)
-            listings = await asyncio.to_thread(funda.search, s, cfg.MAX_SEARCH_PAGES, known_urls)
-            next_run = datetime.now(UTC) + timedelta(seconds=cfg.POLL_INTERVAL_SECONDS)
+            known_urls = db.get_seen_urls_for_search(cfg.DB_PATH, chat_id, search_id=search_id)
+            listings, _cards = await funda.search_async(s, cfg.MAX_SEARCH_PAGES, skip_urls=known_urls)
+            now = datetime.now(UTC)
+            next_run = now + timedelta(seconds=cfg.POLL_INTERVAL_SECONDS)
+            if search_id:
+                db.save_search_state(
+                    cfg.DB_PATH,
+                    search_id,
+                    failures=0,
+                    next_run_at=next_run.isoformat(),
+                    last_success_at=now.isoformat(),
+                    last_error=None,
+                    last_result_count=len(listings),
+                    was_failing=False,
+                )
             runtime_status.mark_success(chat_id, next_run, len(listings))
         except Exception as exc:
             await message.reply_text(t(s, "check_failed", error=str(exc)[:400]), reply_markup=main_keyboard(s))
@@ -445,10 +663,9 @@ async def _run_check_for_chat(message, cfg, chat_id: str, s: dict) -> None:
 
     new_listings = []
     for listing in listings:
-        if db.is_new_for_search(cfg.DB_PATH, chat_id, listing["url"]):
-            db.mark_search_seen(cfg.DB_PATH, chat_id, listing["url"])
-            if db.is_new(cfg.DB_PATH, listing["url"]):
-                db.mark_seen(cfg.DB_PATH, listing)
+        if db.is_new_for_search(cfg.DB_PATH, chat_id, listing["url"], search_id=search_id):
+            db.mark_search_seen(cfg.DB_PATH, chat_id, listing["url"], search_id=search_id)
+            db.upsert_listing(cfg.DB_PATH, listing)
             new_listings.append(listing)
 
     if not new_listings:
@@ -456,12 +673,17 @@ async def _run_check_for_chat(message, cfg, chat_id: str, s: dict) -> None:
         return
 
     await message.reply_text(t(s, "check_found", count=len(new_listings)))
-    open_label = notifier.OPEN_BUTTON.get(language, notifier.OPEN_BUTTON["en"])
     shown = new_listings[:MAX_CHECK_MESSAGES]
     for index, listing in enumerate(shown):
-        text = notifier.format_listing(listing, language=language, include_header=False)
-        kb = InlineKeyboardMarkup([[InlineKeyboardButton(open_label, url=listing["url"])]])
-        await message.reply_text(text, disable_web_page_preview=False, reply_markup=kb)
+        flags = db.get_user_listing_flags(cfg.DB_PATH, chat_id, listing["url"])
+        await notifier.send_async(
+            bot,
+            chat_id,
+            listing,
+            language=language,
+            search_name=s.get("name"),
+            watched=flags["watched"],
+        )
         if index + 1 < len(shown):
             await asyncio.sleep(CHECK_MESSAGE_DELAY)
 
@@ -474,7 +696,7 @@ async def check_command(update, context):
     s = require_language(update, context)
     if not s:
         await show_language(update.message); return
-    await _run_check_for_chat(update.message, context.bot_data["cfg"], str(update.effective_chat.id), s)
+    await _run_check_for_chat(update.message, context.bot, context.bot_data["cfg"], str(update.effective_chat.id), s)
 
 
 def parse_number(raw: str) -> int:
@@ -487,7 +709,6 @@ def parse_number(raw: str) -> int:
         if value < 0:
             raise ValueError("negative")
         return round(value * 1000)
-    # Strip Dutch thousands separators like 300.000
     if re.fullmatch(r"\d{1,3}(\.\d{3})+", cleaned):
         cleaned = cleaned.replace(".", "")
     value = int(cleaned)
@@ -584,9 +805,11 @@ async def clear(update, context):
     s = require_language(update, context)
     if not s:
         await show_language(update.message); return
-    new_search = default_search(update.effective_chat.id, s["language"])
-    db.save_search(_db_path(context), update.effective_chat.id, new_search)
-    await update.message.reply_text(t(new_search, "nothing_to_clear"), reply_markup=main_keyboard(new_search))
+    cleared = default_search(update.effective_chat.id, s["language"], name=s.get("name", "Default"))
+    if s.get("id"):
+        cleared["id"] = s["id"]
+    db.save_search(_db_path(context), update.effective_chat.id, cleared)
+    await update.message.reply_text(t(cleared, "nothing_to_clear"), reply_markup=main_keyboard(cleared))
 
 
 async def set_monitoring(update, context, active):
@@ -631,21 +854,36 @@ def pending_prompt(s, action):
         "energy": TEXT[language]["enter_energy"],
         "radius": TEXT[language]["enter_radius"],
         "publication": TEXT[language]["enter_publication"],
+        "new_search": TEXT[language]["enter_search_name"],
+        "rename_search": TEXT[language]["enter_rename"],
     }
     return prompts[action]
 
 
+def _rebuild_listing_markup(listing: dict, language: str, *, watched: bool) -> InlineKeyboardMarkup:
+    markup_dict = notifier.build_action_markup_dict(listing, language=language, watched=watched)
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(btn["text"], url=btn.get("url"), callback_data=btn.get("callback_data"))
+                for btn in row
+            ]
+            for row in markup_dict["inline_keyboard"]
+        ]
+    )
+
+
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
-    await q.answer()
     chat_id = q.message.chat.id
     db_path = _db_path(context)
 
     if q.data in ("language_nl", "language_en"):
+        await q.answer()
         selected = q.data.split("_", 1)[1]
         s = get_search(db_path, chat_id)
         s["language"] = selected
-        db.save_search(db_path, chat_id, s)
+        s = db.save_search(db_path, chat_id, s)
         await q.edit_message_text(
             TEXT[selected]["language_saved"] + "\n\n" + TEXT[selected]["filters_intro"] + "\n\n" + summary(s),
             parse_mode="HTML",
@@ -655,8 +893,33 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     s = get_search(db_path, chat_id)
     if not lang(s):
+        await q.answer()
         await show_language(q.message)
         return
+
+    # Interactive listing actions (watch / unwatch / mute)
+    if q.data.startswith(("watch:", "unwatch:", "mute:")):
+        verb, h = q.data.split(":", 1)
+        listing = db.get_listing_by_hash(db_path, h)
+        if not listing:
+            await q.answer(t(s, "invalid"), show_alert=False)
+            return
+        language = lang(s) or "en"
+        if verb == "watch":
+            db.set_user_listing_flag(db_path, chat_id, listing["url"], watched=True)
+            await q.answer(t(s, "watched_toast"))
+            await q.edit_message_reply_markup(reply_markup=_rebuild_listing_markup(listing, language, watched=True))
+        elif verb == "unwatch":
+            db.set_user_listing_flag(db_path, chat_id, listing["url"], watched=False)
+            await q.answer(t(s, "unwatched_toast"))
+            await q.edit_message_reply_markup(reply_markup=_rebuild_listing_markup(listing, language, watched=False))
+        elif verb == "mute":
+            db.set_user_listing_flag(db_path, chat_id, listing["url"], muted=True)
+            await q.answer(t(s, "muted_toast"))
+            await q.edit_message_reply_markup(reply_markup=None)
+        return
+
+    await q.answer()
 
     if q.data == "choose_language":
         await show_language(q.message)
@@ -672,8 +935,57 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if q.data == "show_filters":
         await q.message.reply_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
         return
+    if q.data == "show_searches":
+        all_searches = db.list_searches(db_path, chat_id)
+        await q.edit_message_text(
+            f"🗂 <b>{t(s, 'searches_title')}</b>",
+            parse_mode="HTML",
+            reply_markup=searches_keyboard(s, all_searches),
+        )
+        return
+    if q.data.startswith("select_search:"):
+        target_id = int(q.data.split(":", 1)[1])
+        switched = db.set_active_search_for_chat(db_path, chat_id, target_id)
+        if switched:
+            await q.edit_message_text(
+                t(switched, "search_switched", name=html.escape(switched["name"])) + "\n\n" + summary(switched),
+                parse_mode="HTML",
+                reply_markup=main_keyboard(switched),
+            )
+        return
+    if q.data == "new_search":
+        context.user_data["pending_filter"] = "new_search"
+        await q.message.reply_text(pending_prompt(s, "new_search"), reply_markup=cancel_keyboard(s))
+        return
+    if q.data == "rename_search":
+        context.user_data["pending_filter"] = "rename_search"
+        await q.message.reply_text(pending_prompt(s, "rename_search"), reply_markup=cancel_keyboard(s))
+        return
+    if q.data == "delete_search":
+        all_searches = db.list_searches(db_path, chat_id)
+        if len(all_searches) <= 1:
+            await q.edit_message_text(t(s, "cannot_delete_last"), reply_markup=searches_keyboard(s, all_searches))
+            return
+        await q.edit_message_text(
+            t(s, "confirm_delete_prompt", name=s.get("name", "Default")),
+            reply_markup=delete_confirm_keyboard(s),
+        )
+        return
+    if q.data == "confirm_delete_search":
+        if s.get("id"):
+            db.delete_search(db_path, s["id"])
+        next_s = get_search(db_path, chat_id)
+        await q.edit_message_text(
+            t(next_s, "search_deleted") + "\n\n" + summary(next_s),
+            parse_mode="HTML",
+            reply_markup=main_keyboard(next_s),
+        )
+        return
+    if q.data == "show_favorites":
+        await _send_favorites(q.message, db_path, str(chat_id), s)
+        return
     if q.data == "show_status":
-        status = runtime_status.get(chat_id)
+        status = _persisted_status_for_search(db_path, s)
         await q.message.reply_text(status_summary(s, status), parse_mode="HTML", reply_markup=main_keyboard(s))
         return
     if q.data == "show_link":
@@ -685,11 +997,16 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.message.reply_text(t(s, "link") + "\n" + funda_link, disable_web_page_preview=True)
         return
     if q.data == "check_now":
-        await _run_check_for_chat(q.message, context.bot_data["cfg"], str(chat_id), s)
+        await _run_check_for_chat(q.message, context.bot, context.bot_data["cfg"], str(chat_id), s)
+        return
+    if q.data == "toggle_delivery":
+        s["delivery_mode"] = "instant" if s.get("delivery_mode") == "digest" else "digest"
+        s = db.save_search(db_path, chat_id, s)
+        await q.edit_message_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
         return
     if q.data == "toggle_monitoring":
         s["active"] = not s["active"]
-        db.save_search(db_path, chat_id, s)
+        s = db.save_search(db_path, chat_id, s)
         await q.edit_message_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
         return
     if q.data == "clear":
@@ -697,9 +1014,11 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if q.data == "confirm_clear":
         context.user_data.pop("pending_filter", None)
-        s = default_search(chat_id, s["language"])
-        db.save_search(db_path, chat_id, s)
-        await q.edit_message_text(t(s, "nothing_to_clear") + "\n\n" + summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
+        cleared = default_search(chat_id, s["language"], name=s.get("name", "Default"))
+        if s.get("id"):
+            cleared["id"] = s["id"]
+        cleared = db.save_search(db_path, chat_id, cleared)
+        await q.edit_message_text(t(cleared, "nothing_to_clear") + "\n\n" + summary(cleared), parse_mode="HTML", reply_markup=main_keyboard(cleared))
         return
     if q.data.startswith("publication_"):
         try:
@@ -711,7 +1030,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         context.user_data.pop("pending_filter", None)
         s["publication_days"] = publication_value
-        db.save_search(db_path, chat_id, s)
+        s = db.save_search(db_path, chat_id, s)
         await q.edit_message_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
         return
     if q.data.startswith("radius_"):
@@ -724,7 +1043,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         context.user_data.pop("pending_filter", None)
         s["radius_km"] = radius_value
-        db.save_search(db_path, chat_id, s)
+        s = db.save_search(db_path, chat_id, s)
         await q.edit_message_text(summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
         return
     if q.data.startswith("type_toggle_"):
@@ -736,7 +1055,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else:
                 current.append(chosen)
             s["object_types"] = current
-            db.save_search(db_path, chat_id, s)
+            s = db.save_search(db_path, chat_id, s)
             await q.edit_message_reply_markup(reply_markup=type_keyboard(s))
         return
     if q.data.startswith("energy_toggle_"):
@@ -748,7 +1067,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else:
                 current.append(chosen)
             s["energy_labels"] = current
-            db.save_search(db_path, chat_id, s)
+            s = db.save_search(db_path, chat_id, s)
             await q.edit_message_reply_markup(reply_markup=energy_keyboard(s))
         return
 
@@ -786,6 +1105,28 @@ async def text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     value = update.message.text.strip()
+    db_path = _db_path(context)
+    chat_id = update.effective_chat.id
+
+    if action == "new_search":
+        created = db.create_search(db_path, chat_id, {"name": value[:40], "language": s["language"]}, select=True)
+        await update.message.reply_text(
+            t(created, "search_created", name=html.escape(created["name"])) + "\n\n" + summary(created),
+            parse_mode="HTML",
+            reply_markup=main_keyboard(created),
+        )
+        return
+
+    if action == "rename_search":
+        s["name"] = value[:40]
+        s = db.save_search(db_path, chat_id, s)
+        await update.message.reply_text(
+            t(s, "search_renamed", name=html.escape(s["name"])) + "\n\n" + summary(s),
+            parse_mode="HTML",
+            reply_markup=main_keyboard(s),
+        )
+        return
+
     try:
         if action == "city":
             s["cities"] = [x.strip().lower() for x in value.replace(",", "+").split("+") if x.strip()]
@@ -818,7 +1159,7 @@ async def text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    db.save_search(_db_path(context), update.effective_chat.id, s)
+    s = db.save_search(db_path, chat_id, s)
     await update.message.reply_text(t(s, "saved") + "\n\n" + summary(s), parse_mode="HTML", reply_markup=main_keyboard(s))
 
 
@@ -833,19 +1174,24 @@ async def enforce_allowlist(update: Update, context: ContextTypes.DEFAULT_TYPE):
     raise ApplicationHandlerStop
 
 
-async def _register_commands(application: Application) -> None:
-    try:
-        await application.bot.set_my_commands(BOT_COMMANDS)
-    except Exception as exc:
-        logger.warning("Could not register Telegram bot commands: %s", exc)
+def build_application(cfg, *, extra_post_init=None, post_shutdown=None):
+    async def _post_init(application: Application) -> None:
+        try:
+            await application.bot.set_my_commands(BOT_COMMANDS)
+        except Exception as exc:
+            logger.warning("Could not register Telegram bot commands: %s", exc)
+        if extra_post_init is not None:
+            await extra_post_init(application)
 
-
-def build_application(cfg):
-    app = Application.builder().token(cfg.TELEGRAM_BOT_TOKEN).post_init(_register_commands).build()
+    builder = Application.builder().token(cfg.TELEGRAM_BOT_TOKEN).post_init(_post_init)
+    if post_shutdown is not None:
+        builder = builder.post_shutdown(post_shutdown)
+    app = builder.build()
     app.bot_data["cfg"] = cfg
     app.add_handler(TypeHandler(Update, enforce_allowlist), group=-1)
     handlers = {
-        "start": start, "help": help_command, "filters": filters_command, "status": status_command,
+        "start": start, "help": help_command, "searches": searches_command, "favorites": favorites_command,
+        "filters": filters_command, "status": status_command, "quiet": quiet_command, "digest": digest_command,
         "check": check_command, "language": language_command, "price": price, "sqm": sqm, "rooms": rooms,
         "bedrooms": bedrooms, "year": year, "city": city, "type": type_command, "energy": energy,
         "radius": radius, "posted": posted, "clear": clear, "on": on, "off": off, "link": link,

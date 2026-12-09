@@ -109,6 +109,7 @@ async def _send_listings_capped(update: Update, listings: list[dict], language: 
 
 
 async def _run_synthetic_test(update: Update, cfg, chat_id: str, search: dict, language: str) -> None:
+    search_id = search.get("id")
     matched = [
         test_data.listing_for_notification(item)
         for item in test_data.TEST_LISTINGS
@@ -117,10 +118,9 @@ async def _run_synthetic_test(update: Update, cfg, chat_id: str, search: dict, l
     new_listings = []
     skipped = 0
     for listing in matched:
-        if db.is_new_for_search(cfg.DB_PATH, chat_id, listing["url"]):
-            db.mark_search_seen(cfg.DB_PATH, chat_id, listing["url"])
-            if db.is_new(cfg.DB_PATH, listing["url"]):
-                db.mark_seen(cfg.DB_PATH, listing)
+        if db.is_new_for_search(cfg.DB_PATH, chat_id, listing["url"], search_id=search_id):
+            db.mark_search_seen(cfg.DB_PATH, chat_id, listing["url"], search_id=search_id)
+            db.upsert_listing(cfg.DB_PATH, listing)
             new_listings.append(listing)
         else:
             skipped += 1
