@@ -321,7 +321,17 @@ def _extract_page(url: str, html: str) -> list[str]:
     return _result_urls(html)
 
 
-def _search_one_location(session, search: dict, location: str, max_pages: int) -> list[dict]:
+def _normalize_url(url: str) -> str:
+    return url.split("#", 1)[0].rstrip("/")
+
+
+def _search_one_location(
+    session,
+    search: dict,
+    location: str,
+    max_pages: int,
+    skip_urls: set[str] | None = None,
+) -> list[dict]:
     local_search = dict(search)
     local_search["cities"] = [location]
     search_url = build_funda_link(local_search)
@@ -329,6 +339,7 @@ def _search_one_location(session, search: dict, location: str, max_pages: int) -
 
     results: list[dict] = []
     seen_urls: set[str] = set()
+    known_urls = {_normalize_url(u) for u in (skip_urls or ())}
 
     for page in range(1, max_pages + 1):
         page_url = search_url
@@ -338,19 +349,33 @@ def _search_one_location(session, search: dict, location: str, max_pages: int) -
 
         html = _fetch_with_session(session, page_url)
         detail_urls = _extract_page(page_url, html)
-        logger.info("Funda website page=%s location=%s listings=%s", page, location, len(detail_urls))
+        skipped = 0
+        fetched = 0
         if not detail_urls:
+            logger.info("Funda website page=%s location=%s listings=0", page, location)
             break
 
         for detail_url in detail_urls:
-            if detail_url in seen_urls:
+            norm = _normalize_url(detail_url)
+            if norm in seen_urls or norm in known_urls:
+                skipped += 1
                 continue
-            seen_urls.add(detail_url)
+            seen_urls.add(norm)
+            fetched += 1
             try:
                 detail_html = _fetch_with_session(session, detail_url)
                 results.append(_clean_detail(detail_html, detail_url))
             except Exception as exc:
                 logger.warning("Skipping Funda listing %s: %s", detail_url, exc)
+
+        logger.info(
+            "Funda website page=%s location=%s listings=%s fetched=%s skipped_seen=%s",
+            page,
+            location,
+            len(detail_urls),
+            fetched,
+            skipped,
+        )
 
         if len(detail_urls) < RESULTS_PER_PAGE:
             break
@@ -358,7 +383,7 @@ def _search_one_location(session, search: dict, location: str, max_pages: int) -
     return results
 
 
-def search(search: dict, max_pages: int = 3) -> list[dict]:
+def search(search: dict, max_pages: int = 3, skip_urls: Iterable[str] | None = None) -> list[dict]:
     locations = [str(city).strip().lower() for city in (search.get("cities") or []) if str(city).strip()]
     if not locations:
         locations = [""]
@@ -367,10 +392,13 @@ def search(search: dict, max_pages: int = 3) -> list[dict]:
     if radius and len(locations) != 1:
         raise ValueError("Funda radius search requires exactly one location")
 
+    known_urls = {_normalize_url(u) for u in (skip_urls or ())}
+
     logger.info(
-        "Funda search: locations=%s filters=%s transport=curl-cffi-%s+single-session",
+        "Funda search: locations=%s filters=%s known_seen=%s transport=curl-cffi-%s+single-session",
         locations,
         {key: value for key, value in search.items() if value not in (None, 0, [], "", False)},
+        len(known_urls),
         IMPERSONATE,
     )
 
@@ -379,8 +407,10 @@ def search(search: dict, max_pages: int = 3) -> list[dict]:
     with requests.Session(impersonate=IMPERSONATE) as session:
         _prime_session(session, 30)
         for location in locations:
-            for listing in _search_one_location(session, search, location, max_pages):
-                if listing["url"] not in seen_urls:
-                    seen_urls.add(listing["url"])
+            for listing in _search_one_location(session, search, location, max_pages, skip_urls=known_urls):
+                norm = _normalize_url(listing["url"])
+                if norm not in seen_urls:
+                    seen_urls.add(norm)
+                    known_urls.add(norm)
                     all_results.append(listing)
     return all_results

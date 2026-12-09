@@ -110,12 +110,13 @@ def monitor(cfg):
                 continue
 
             try:
-                listings = funda.search(search, cfg.MAX_SEARCH_PAGES)
+                known_urls = db.get_seen_urls_for_search(cfg.DB_PATH, chat_id)
+                listings = funda.search(search, cfg.MAX_SEARCH_PAGES, skip_urls=known_urls)
                 recovered = state.was_failing
                 state.schedule_success(time.monotonic(), cfg.POLL_INTERVAL_SECONDS)
                 state.was_failing = False
                 runtime_status.mark_success(chat_id, _next_run_wall(cfg.POLL_INTERVAL_SECONDS), len(listings))
-                logger.info("Chat %s: Funda search succeeded (%d results)", chat_id, len(listings))
+                logger.info("Chat %s: Funda search succeeded (%d new listings)", chat_id, len(listings))
 
                 if recovered:
                     _send_status(cfg, chat_id, language, "recovered", result_count=len(listings))
@@ -151,14 +152,14 @@ def monitor(cfg):
 
 
 def main():
-    cfg = Config()
+    cfg = Config.from_env()
     db.init(cfg.DB_PATH)
     app = build_application(cfg)
     register_test_handler(app)
-    logger.info("Telegram /test command enabled")
+    logger.info("Telegram /test and /diagnose commands enabled")
 
     if cfg.TEST_MODE:
-        logger.info("Telegram test mode enabled: live Funda polling is disabled; /test is available")
+        logger.info("Telegram test mode enabled: live Funda polling is disabled; /test uses synthetic data")
         for search in db.get_active_searches(cfg.DB_PATH):
             if search.get("language") in ("nl", "en"):
                 _send_status(cfg, search["chat_id"], search["language"], "test_mode")

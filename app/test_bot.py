@@ -1,28 +1,25 @@
 import asyncio
 import re
 from html import unescape
-from urllib.parse import urlparse
 
 import requests
 from bs4 import BeautifulSoup
 from curl_cffi import requests as curl_requests
-
 from telegram import Update
 from telegram.ext import CommandHandler, ContextTypes
 
-from app import funda
-from app import db
-from app.config import Config
-
+from app import db, funda, test_data
 
 _LANGUAGE = {"nl", "en"}
+MAX_TEST_MESSAGES = 5
+MESSAGE_DELAY_SECONDS = 0.3
 
 
-def _language(search):
+def _language(search: dict) -> str:
     return search.get("language") if search.get("language") in _LANGUAGE else "en"
 
 
-def _format_listing(listing, language):
+def _format_listing(listing: dict, language: str) -> str:
     sqm = f"{listing['sqm']} m²" if listing["sqm"] != -1 else ("m² onbekend" if language == "nl" else "m² unknown")
     price = f"€{listing['price']:,}".replace(",", ".")
     return (
@@ -79,13 +76,12 @@ def _diagnose_funda(url: str) -> str:
         lines.append(f"requests: transport error: {type(exc).__name__}: {exc}")
 
     try:
-        with curl_requests.Session(impersonate="chrome124") as session:
+        with curl_requests.Session(impersonate=funda.IMPERSONATE) as session:
             session.headers.update(headers)
             response = session.get(
                 url,
                 timeout=30,
                 allow_redirects=True,
-                http_version="v1",
             )
             lines.extend(_response_summary(response, "curl_cffi"))
     except Exception as exc:
@@ -94,9 +90,58 @@ def _diagnose_funda(url: str) -> str:
     return "\n".join(lines)
 
 
-async def test_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def _send_listings_capped(update: Update, listings: list[dict], language: str) -> None:
+    shown = listings[:MAX_TEST_MESSAGES]
+    for index, listing in enumerate(shown):
+        await update.message.reply_text(_format_listing(listing, language), disable_web_page_preview=False)
+        if index + 1 < len(shown):
+            await asyncio.sleep(MESSAGE_DELAY_SECONDS)
+
+    remaining = len(listings) - len(shown)
+    if remaining > 0:
+        if language == "nl":
+            await update.message.reply_text(f"… en nog {remaining} woningen niet getoond (limiet: {MAX_TEST_MESSAGES}).")
+        else:
+            await update.message.reply_text(f"… and {remaining} more listings omitted (limit: {MAX_TEST_MESSAGES}).")
+
+
+async def _run_synthetic_test(update: Update, cfg, chat_id: str, search: dict, language: str) -> None:
+    matched = [
+        test_data.listing_for_notification(item)
+        for item in test_data.TEST_LISTINGS
+        if test_data.matches_search(item, search)
+    ]
+    new_listings = []
+    skipped = 0
+    for listing in matched:
+        if db.is_new_for_search(cfg.DB_PATH, chat_id, listing["url"]):
+            db.mark_search_seen(cfg.DB_PATH, chat_id, listing["url"])
+            if db.is_new(cfg.DB_PATH, listing["url"]):
+                db.mark_seen(cfg.DB_PATH, listing)
+            new_listings.append(listing)
+        else:
+            skipped += 1
+
+    if language == "nl":
+        header = (
+            f"🧪 Synthetische testmodus\n\n"
+            f"{len(matched)} testwoningen matchen je filters "
+            f"({len(new_listings)} nieuw, {skipped} al eerder gezien)."
+        )
+    else:
+        header = (
+            f"🧪 Synthetic test mode\n\n"
+            f"{len(matched)} synthetic listings matched your filters "
+            f"({len(new_listings)} new, {skipped} already seen)."
+        )
+    await update.message.reply_text(header)
+    await _send_listings_capped(update, new_listings, language)
+
+
+async def diagnose_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    cfg = context.bot_data["cfg"]
     chat_id = str(update.effective_chat.id)
-    search = db.get_search(Config.DB_PATH, chat_id)
+    search = db.get_search(cfg.DB_PATH, chat_id)
     if not search or search.get("language") not in _LANGUAGE:
         await update.message.reply_text("Please choose a language first / Kies eerst een taal.")
         return
@@ -106,22 +151,36 @@ async def test_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         url = funda.build_funda_link(search)
     except Exception as exc:
         if language == "nl":
-            await update.message.reply_text(f"❌ Funda-test mislukt:\n{exc}")
+            await update.message.reply_text(f"❌ Funda-diagnose mislukt:\n{exc}")
         else:
-            await update.message.reply_text(f"❌ Funda test failed:\n{exc}")
+            await update.message.reply_text(f"❌ Funda diagnostic failed:\n{exc}")
         return
 
     diagnostics = await asyncio.to_thread(_diagnose_funda, url)
     if language == "nl":
-        await update.message.reply_text("🧪 Funda response-diagnose\n\n" + diagnostics)
+        await update.message.reply_text("🩺 Funda response-diagnose\n\n" + diagnostics)
     else:
-        await update.message.reply_text("🧪 Funda response diagnostic\n\n" + diagnostics)
+        await update.message.reply_text("🩺 Funda response diagnostic\n\n" + diagnostics)
+
+
+async def test_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    cfg = context.bot_data["cfg"]
+    chat_id = str(update.effective_chat.id)
+    search = db.get_search(cfg.DB_PATH, chat_id)
+    if not search or search.get("language") not in _LANGUAGE:
+        await update.message.reply_text("Please choose a language first / Kies eerst een taal.")
+        return
+
+    language = _language(search)
+    if cfg.TEST_MODE:
+        await _run_synthetic_test(update, cfg, chat_id, search, language)
+        return
 
     try:
         listings = await asyncio.to_thread(
             funda.search,
             search,
-            Config().MAX_SEARCH_PAGES,
+            cfg.MAX_SEARCH_PAGES,
         )
     except Exception as exc:
         if language == "nl":
@@ -136,10 +195,9 @@ async def test_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         header = f"🧪 Funda test\n\n{len(listings)} listings found with your current filters."
 
     await update.message.reply_text(header)
-
-    for listing in listings:
-        await update.message.reply_text(_format_listing(listing, language), disable_web_page_preview=False)
+    await _send_listings_capped(update, listings, language)
 
 
 def register(app) -> None:
     app.add_handler(CommandHandler("test", test_command))
+    app.add_handler(CommandHandler("diagnose", diagnose_command))

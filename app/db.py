@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -17,7 +18,12 @@ SEARCH_COLUMNS = {
 
 
 def init(db_path: str) -> None:
+    if db_path != ":memory:":
+        parent = os.path.dirname(db_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
     with _connect(db_path) as con:
+        con.execute("PRAGMA journal_mode=WAL")
         con.execute("""CREATE TABLE IF NOT EXISTS seen_listings (
             url TEXT PRIMARY KEY, address TEXT, city TEXT, price INTEGER, sqm INTEGER, first_seen TEXT)""")
         con.execute("""CREATE TABLE IF NOT EXISTS search_seen (
@@ -60,6 +66,12 @@ def mark_seen(db_path: str, listing: dict) -> None:
 def is_new_for_search(db_path: str, chat_id: str, url: str) -> bool:
     with _connect(db_path) as con:
         return con.execute("SELECT 1 FROM search_seen WHERE chat_id=? AND url=?", (str(chat_id), url)).fetchone() is None
+
+
+def get_seen_urls_for_search(db_path: str, chat_id: str) -> set[str]:
+    with _connect(db_path) as con:
+        rows = con.execute("SELECT url FROM search_seen WHERE chat_id=?", (str(chat_id),)).fetchall()
+    return {row[0] for row in rows}
 
 
 def mark_search_seen(db_path: str, chat_id: str, url: str) -> None:
@@ -123,7 +135,8 @@ def _clean(values):
 
 @contextmanager
 def _connect(db_path: str):
-    con = sqlite3.connect(db_path)
+    con = sqlite3.connect(db_path, timeout=30.0)
+    con.execute("PRAGMA busy_timeout=5000")
     try:
         yield con
         con.commit()
